@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Emotion Match</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #242424;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+<!-- Tempel seluruh isi file ini ke: Project > Export > Web > HTML > Head Include -->
+<script>
+(function () {
+  "use strict";
+  var MP = "0.10.14";
+  var WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP + "/wasm";
+  var BUNDLE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP + "/vision_bundle.mjs";
+  var MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+  var KEYS = ["mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight",
+    "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
+    "eyeWideLeft", "eyeWideRight", "jawOpen", "mouthStretchLeft", "mouthStretchRight",
+    "noseSneerLeft", "noseSneerRight"];
+  var cam = { state: "off", error: "", face: false, s: {} };
+  var video = null, stream = null, landmarker = null;
+  var rafId = 0, lastTime = -1, lastRun = 0, session = 0, box = null;
+
+  function ensureVideo() {
+    if (video) return video;
+    video = document.createElement("video");
+    video.setAttribute("playsinline", "");
+    video.muted = true;
+    video.autoplay = true;
+    var st = video.style;
+    st.position = "fixed"; st.zIndex = "10"; st.display = "none";
+    st.objectFit = "cover"; st.transform = "scaleX(-1)";
+    st.borderRadius = "28px"; st.border = "6px solid #fff"; st.boxSizing = "border-box";
+    st.background = "#000"; st.pointerEvents = "none";
+    st.boxShadow = "0 6px 18px rgba(0,0,0,.25)";
+    document.body.appendChild(video);
+    return video;
+  }
+
+  // koordinat panggung Godot (1280x720, ditengahkan) -> posisi layar
+  function place() {
+    if (!video || !box) return;
+    var canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    var r = canvas.getBoundingClientRect();
+    var k = Math.min(r.width / 1280, r.height / 720);
+    var ox = r.left + r.width / 2 - 640 * k;
+    var oy = r.top + r.height / 2 - 360 * k;
+    video.style.left = (ox + box.x * k) + "px";
+    video.style.top = (oy + box.y * k) + "px";
+    video.style.width = (box.w * k) + "px";
+    video.style.height = (box.h * k) + "px";
+    video.style.display = stream ? "block" : "none";
+  }
+  window.addEventListener("resize", place);
+  window.addEventListener("orientationchange", place);
+
+  async function loadLandmarker() {
+    if (landmarker) return landmarker;
+    var mod = await import(BUNDLE);
+    var fileset = await mod.FilesetResolver.forVisionTasks(WASM);
+    function opts(delegate) {
+      return { baseOptions: { modelAssetPath: MODEL, delegate: delegate },
+        runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true };
+    }
+    try { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts("GPU")); }
+    catch (e) { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts("CPU")); }
+    return landmarker;
+  }
+
+  function cleanup() {
+    cancelAnimationFrame(rafId); rafId = 0;
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    if (video) { video.srcObject = null; video.style.display = "none"; }
+  }
+
+  async function start() {
+    if (cam.state === "loading" || cam.state === "ready") return;
+    var my = ++session;
+    cam.state = "loading"; cam.error = ""; cam.face = false; cam.s = {};
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("unsupported");
+      var st = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      if (my !== session) { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+      stream = st;
+      var v = ensureVideo();
+      v.srcObject = st;
+      await v.play();
+      place();
+      await loadLandmarker();
+      if (my !== session) return;
+      cam.state = "ready";
+      loop();
+    } catch (e) {
+      if (my !== session) return;
+      cleanup();
+      var denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      cam.state = denied ? "denied" : "error";
+      cam.error = String((e && e.message) || e);
+    }
+  }
+
+  function stop() {
+    session++;
+    cleanup();
+    cam.state = "off"; cam.face = false; cam.s = {};
+  }
+
+  function loop() {
+    rafId = requestAnimationFrame(loop);
+    var now = performance.now();
+    if (now - lastRun < 66 || !landmarker || !video || video.readyState < 2) return;
+    if (video.currentTime === lastTime) return;
+    lastRun = now; lastTime = video.currentTime;
+    try {
+      var r = landmarker.detectForVideo(video, now);
+      cam.face = !!(r.faceLandmarks && r.faceLandmarks.length > 0);
+      var s = {};
+      if (cam.face && r.faceBlendshapes && r.faceBlendshapes.length > 0) {
+        var cats = r.faceBlendshapes[0].categories;
+        for (var i = 0; i < cats.length; i++) {
+          if (KEYS.indexOf(cats[i].categoryName) >= 0) s[cats[i].categoryName] = cats[i].score;
+        }
+      }
+      cam.s = s;
+    } catch (e) { /* lewati frame yang gagal */ }
+  }
+
+  window.EmotionCam = {
+    start: function () { start(); },
+    stop: stop,
+    place: function (x, y, w, h) { box = { x: x, y: y, w: w, h: h }; place(); },
+    json: function () { return JSON.stringify(cam); }
+  };
+})();
+</script>
+
+	<!-- ===== Layar penuh + tampilan rapi di HP dan laptop ===== -->
+<style>
+html, body {
+  width: 100%; height: 100%; margin: 0; padding: 0;
+  position: fixed; inset: 0; overflow: hidden;
+  overscroll-behavior: none; background: #2a1a45;
+  -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+#em-fs {
+  position: fixed; z-index: 20; display: none; cursor: pointer;
+  right: max(6px, env(safe-area-inset-right)); bottom: max(6px, env(safe-area-inset-bottom));
+  width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  border: 3px solid #fff; background: rgba(155, 111, 209, .85); opacity: .7;
+}
+#em-fs:hover { opacity: 1; }
+#em-fs svg { width: 20px; height: 20px; display: block; margin: auto; }
+#em-rotate {
+  position: fixed; inset: 0; z-index: 100; display: none;
+  flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  padding: 24px; text-align: center; color: #fff;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: linear-gradient(160deg, #9b6fd1, #4da3ff);
+}
+#em-rotate .ph { font-size: 84px; animation: em-rot 2.2s ease-in-out infinite; }
+#em-rotate .t1 { font-size: 28px; font-weight: 700; }
+#em-rotate .t2 { font-size: 18px; opacity: .9; }
+@keyframes em-rot { 0%, 15% { transform: rotate(0deg); } 55%, 100% { transform: rotate(-90deg); } }
+@media (orientation: portrait) and (pointer: coarse) { #em-rotate { display: flex; } }
+</style>
+<script>
+(function () {
+  "use strict";
+  var doc = document, root = doc.documentElement;
+  var meta = doc.querySelector('meta[name="viewport"]');
+  if (meta) meta.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
+  function addMeta(n, c) { var m = doc.createElement("meta"); m.name = n; m.content = c; doc.head.appendChild(m); }
+  addMeta("theme-color", "#2a1a45");
+  addMeta("mobile-web-app-capable", "yes");
+  addMeta("apple-mobile-web-app-capable", "yes");
+  addMeta("apple-mobile-web-app-status-bar-style", "black-translucent");
+
+  var canFs = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+  function isFs() { return !!(doc.fullscreenElement || doc.webkitFullscreenElement); }
+  function lockLandscape() {
+    try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {}); } catch (e) {}
+  }
+  function enter() {
+    var f = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!f) return;
+    try {
+      var p = f.call(root, { navigationUI: "hide" });
+      if (p && p.then) p.then(lockLandscape).catch(function () {}); else lockLandscape();
+    } catch (e) {}
+  }
+  function leave() {
+    var f = doc.exitFullscreen || doc.webkitExitFullscreen;
+    if (f) { try { f.call(doc); } catch (e) {} }
+  }
+  function toggle() { if (isFs()) leave(); else enter(); }
+  function nudge() {
+    [60, 300, 800].forEach(function (t) { setTimeout(function () { window.dispatchEvent(new Event("resize")); }, t); });
+  }
+
+  var btn = null;
+  function refresh() { if (btn) btn.style.display = (canFs && !isFs()) ? "block" : "none"; nudge(); }
+
+  function build() {
+    var rot = doc.createElement("div");
+    rot.id = "em-rotate";
+    rot.innerHTML = '<div class="ph">&#128241;</div><div class="t1">Putar HP-mu ke samping ya!</div><div class="t2">Game ini lebih seru dimainkan dalam mode landscape.</div>';
+    doc.body.appendChild(rot);
+    btn = doc.createElement("button");
+    btn.id = "em-fs";
+    btn.type = "button";
+    btn.setAttribute("aria-label", "Layar penuh");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+    btn.addEventListener("click", function (e) { e.stopPropagation(); toggle(); });
+    doc.body.appendChild(btn);
+    refresh();
+  }
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", build); else build();
+
+  // HP / tablet: sentuhan pertama otomatis masuk layar penuh.
+  var tried = false;
+  window.addEventListener("pointerup", function (e) {
+    if (tried || e.pointerType !== "touch") return;
+    tried = true;
+    if (canFs && !isFs()) enter();
+  }, true);
+  // Laptop: tekan F untuk layar penuh.
+  window.addEventListener("keydown", function (e) {
+    if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) toggle();
+  });
+
+  doc.addEventListener("fullscreenchange", refresh);
+  doc.addEventListener("webkitfullscreenchange", refresh);
+  window.addEventListener("orientationchange", nudge);
+  doc.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  ["gesturestart", "gesturechange", "gestureend"].forEach(function (n) {
+    doc.addEventListener(n, function (e) { e.preventDefault(); });
+  });
+})();
+</script>
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":45356492,"index.wasm":37902138},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
