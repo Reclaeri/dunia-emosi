@@ -158,12 +158,32 @@ html, body {
 #em-rotate .t1 { font-size: 28px; font-weight: 700; }
 #em-rotate .t2 { font-size: 18px; opacity: .9; }
 @keyframes em-rot { 0%, 15% { transform: rotate(0deg); } 55%, 100% { transform: rotate(-90deg); } }
-@media (orientation: portrait) and (pointer: coarse) { #em-rotate { display: flex; } }
 </style>
 <script>
 (function () {
   "use strict";
   var doc = document, root = doc.documentElement;
+  // Suara: catat semua AudioContext lalu aktifkan lagi pada sentuhan / klik pertama
+  // (browser HP dan Safari menahan suara sampai pemain menyentuh layar).
+  var ctxs = [];
+  var Orig = window.AudioContext || window.webkitAudioContext;
+  if (Orig) {
+    var Patched = class extends Orig {
+      constructor(a) { super(a); ctxs.push(this); }
+    };
+    window.AudioContext = Patched;
+    if (window.webkitAudioContext) window.webkitAudioContext = Patched;
+  }
+  function unlockAudio() {
+    ctxs.forEach(function (c) {
+      if (c.state !== "running") { try { c.resume(); } catch (e) {} }
+    });
+  }
+  ["pointerdown", "pointerup", "touchend", "click", "keydown"].forEach(function (n) {
+    window.addEventListener(n, unlockAudio, true);
+  });
+  doc.addEventListener("visibilitychange", function () { if (!doc.hidden) unlockAudio(); });
+
   var meta = doc.querySelector('meta[name="viewport"]');
   if (meta) meta.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
   function addMeta(n, c) { var m = doc.createElement("meta"); m.name = n; m.content = c; doc.head.appendChild(m); }
@@ -194,14 +214,22 @@ html, body {
     [60, 300, 800].forEach(function (t) { setTimeout(function () { window.dispatchEvent(new Event("resize")); }, t); });
   }
 
+  var rot = null;
+  function checkRotate() {
+    if (!rot) return;
+    var w = window.innerWidth, h = window.innerHeight;
+    var touch = (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    rot.style.display = (touch && h > w && Math.min(w, h) < 900) ? "flex" : "none";
+  }
   var btn = null;
   function refresh() { if (btn) btn.style.display = (canFs && !isFs()) ? "block" : "none"; nudge(); }
 
   function build() {
-    var rot = doc.createElement("div");
+    rot = doc.createElement("div");
     rot.id = "em-rotate";
     rot.innerHTML = '<div class="ph">&#128241;</div><div class="t1">Putar HP-mu ke samping ya!</div><div class="t2">Game ini lebih seru dimainkan dalam mode landscape.</div>';
     doc.body.appendChild(rot);
+    checkRotate();
     btn = doc.createElement("button");
     btn.id = "em-fs";
     btn.type = "button";
@@ -228,6 +256,8 @@ html, body {
   doc.addEventListener("fullscreenchange", refresh);
   doc.addEventListener("webkitfullscreenchange", refresh);
   window.addEventListener("orientationchange", nudge);
+  window.addEventListener("orientationchange", checkRotate);
+  window.addEventListener("resize", checkRotate);
   doc.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (n) {
     doc.addEventListener(n, function (e) { e.preventDefault(); });
