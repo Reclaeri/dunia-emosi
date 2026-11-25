@@ -353,7 +353,7 @@ html, body {
   window.addEventListener("orientationchange", nudge);
   window.addEventListener("orientationchange", checkRotate);
   window.addEventListener("resize", checkRotate);
-  doc.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  doc.addEventListener("contextmenu", function (e) { if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (n) {
     doc.addEventListener(n, function (e) { e.preventDefault(); });
   });
