@@ -36,20 +36,20 @@ static func read() -> Dictionary:
 
 ## Seberapa mirip wajah anak dengan emosi tertentu, 0.0 - 1.0 (1.0 = sudah mirip).
 ## Urutan emosi: 0 Senang, 1 Sedih, 2 Marah, 3 Takut, 4 Terkejut.
-## Rumus sengaja longgar untuk anak kecil; sesuaikan angka pembaginya bila perlu.
+## Rumus sengaja sangat longgar untuk anak kecil: pembagi kecil = bar hijau lebih cepat penuh.
 static func emotion_score(emotion: int, s: Dictionary) -> float:
 	var raw := 0.0
 	match emotion:
 		0:
-			raw = _avg(s, "mouthSmileLeft", "mouthSmileRight") / 0.5
+			raw = _avg(s, "mouthSmileLeft", "mouthSmileRight") / 0.3
 		1:
-			raw = (_avg(s, "mouthFrownLeft", "mouthFrownRight") * 1.2 + _v(s, "browInnerUp") * 0.6) / 0.6
+			raw = (_avg(s, "mouthFrownLeft", "mouthFrownRight") * 1.2 + _v(s, "browInnerUp") * 0.6) / 0.35
 		2:
-			raw = (_avg(s, "browDownLeft", "browDownRight") + _avg(s, "noseSneerLeft", "noseSneerRight") * 0.5) / 0.55
+			raw = (_avg(s, "browDownLeft", "browDownRight") + _avg(s, "noseSneerLeft", "noseSneerRight") * 0.5) / 0.3
 		3:
-			raw = (_avg(s, "eyeWideLeft", "eyeWideRight") * 0.6 + _v(s, "browInnerUp") * 0.4 + _avg(s, "mouthStretchLeft", "mouthStretchRight") * 0.4) / 0.5
+			raw = (_avg(s, "eyeWideLeft", "eyeWideRight") * 0.6 + _v(s, "browInnerUp") * 0.4 + _avg(s, "mouthStretchLeft", "mouthStretchRight") * 0.4) / 0.3
 		4:
-			raw = (_v(s, "jawOpen") * 0.7 + _avg(s, "eyeWideLeft", "eyeWideRight") * 0.4 + _avg(s, "browOuterUpLeft", "browOuterUpRight") * 0.3) / 0.5
+			raw = (_v(s, "jawOpen") * 0.7 + _avg(s, "eyeWideLeft", "eyeWideRight") * 0.4 + _avg(s, "browOuterUpLeft", "browOuterUpRight") * 0.3) / 0.3
 	return clampf(raw, 0.0, 1.0)
 
 

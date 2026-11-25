@@ -7,9 +7,11 @@ extends Control
 const UI = preload("res://scripts/ui_kit.gd")
 const WebCamera = preload("res://scripts/web_camera.gd")
 
-const CAM_RECT := Rect2(1000, 320, 220, 220)   # pratinjau kamera (koordinat panggung)
-const MATCH_AT := 0.85                          # skor yang dianggap sudah mirip
-const HOLD_NEEDED := 0.8                        # detik wajah mirip ditahan sebelum apresiasi otomatis
+const CAM_RECT := Rect2(680, 180, 560, 370)    # pratinjau kamera (koordinat panggung), besar
+const MATCH_AT := 0.65                          # skor yang dianggap sudah mirip = bar hijau penuh
+const HOLD_NEEDED := 0.4                        # detik bar penuh ditahan sebelum lanjut otomatis
+const AUTO_MIN := 1.6                           # jeda minimal sebelum pindah ke ekspresi berikutnya
+const AUTO_MAX := 5.0                           # batas tunggu bila suara apresiasi lama
 const POLL := 0.1                               # jeda baca skor kamera (detik)
 
 const VOICE_NAMES := UI.EMOTION_NAME_VOICES
@@ -36,6 +38,11 @@ var cam_button: Button
 var meter_track: Panel
 var meter_fill: Panel
 var tip_label: Label
+var frame: Panel
+var face: TextureRect
+var title_label: Label
+var speaker: Button
+var auto_timer := -1.0   # >= 0: menghitung maju menuju ekspresi berikutnya
 var cam_on := false
 var face_seen := false
 var smooth := 0.0
@@ -89,6 +96,7 @@ func _show_emotion(i: int) -> void:
 	busy = false
 	smooth = 0.0
 	hold = 0.0
+	auto_timer = -1.0
 	if content != null:
 		content.queue_free()
 	content = Control.new()
@@ -102,10 +110,10 @@ func _show_emotion(i: int) -> void:
 	feedback_label.add_theme_color_override("font_color", UI.C_TEXT)
 	explain_label.text = ""
 	# bingkai karakter
-	var frame := UI.panel(Vector2(70, 185), Vector2(540, 405), e["light"], 70, Color.WHITE, 6)
+	frame = UI.panel(Vector2(70, 185), Vector2(540, 405), e["light"], 70, Color.WHITE, 6)
 	frame.clip_contents = true
 	content.add_child(frame)
-	var face := TextureRect.new()
+	face = TextureRect.new()
 	face.texture = UI.char_crop(i)
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -113,27 +121,22 @@ func _show_emotion(i: int) -> void:
 	face.position = Vector2(60, 8)
 	face.size = Vector2(420, 470)
 	frame.add_child(face)
-	UI.float_loop(face, 8.0, 2.0)
 	UI.deco(content, UI.D_STAR_S, Vector2(30, 190), Vector2(50, 46), -12.0)
 	UI.deco(content, UI.D_SPARK, Vector2(600, 200), Vector2(40, 52), 8.0)
 	# nama emosi + petunjuk
-	var title := UI.label(String(e["name"]).to_upper(), 96, e["dark"])
-	title.position = Vector2(650, 190)
-	title.size = Vector2(580, 120)
-	UI.outline(title, Color.WHITE, 14)
-	content.add_child(title)
+	title_label = UI.label(String(e["name"]).to_upper(), 96, e["dark"])
+	UI.outline(title_label, Color.WHITE, 14)
+	content.add_child(title_label)
 	tip_label = UI.label(String(TIPS[i]), 32, UI.C_TEXT)
 	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip_label.position = Vector2(660, 320)
-	tip_label.size = Vector2(560, 140)
 	content.add_child(tip_label)
-	_apply_cam_layout()
-	_update_meter()
 	# tombol speaker: dengar lagi nama dan pertanyaannya
-	var speaker := UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 88.0)
-	speaker.position = Vector2(896, 478)
+	speaker = UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 88.0)
 	speaker.pressed.connect(_play_intro)
 	content.add_child(speaker)
+	_apply_cam_layout()
+	_update_meter()
+	UI.float_loop(face, 8.0, 2.0)
 	UI.pop_in(frame)
 	_play_intro()
 
@@ -172,8 +175,12 @@ func _on_finished(auto: bool = false) -> void:
 	UI.star_burst(stage, Vector2(340, 390), 14)
 	if last:
 		UI.confetti(stage, 50)
-	_set_action("Selesai" if last else "Lanjut", UI.C_GREEN)
+	_set_action("Selesai" if last else ("Hebat!" if auto else "Lanjut"), UI.C_GREEN)
 	UI.pop_in(action_button)
+	if auto:
+		# Bar hijau penuh: langsung lanjut ke ekspresi berikutnya setelah apresiasi.
+		busy = true
+		auto_timer = 0.0
 
 
 func _on_continue() -> void:
@@ -197,7 +204,7 @@ func _build_camera_ui() -> void:
 	cam_button.position = Vector2(660, 486)
 	cam_button.pressed.connect(_toggle_camera)
 	cam_layer.add_child(cam_button)
-	meter_track = UI.panel(Vector2(CAM_RECT.position.x, 552), Vector2(CAM_RECT.size.x, 34), Color.WHITE, 17, UI.C_YELLOW, 3, false)
+	meter_track = UI.panel(Vector2(CAM_RECT.position.x, CAM_RECT.end.y + 8.0), Vector2(CAM_RECT.size.x, 34), Color.WHITE, 17, UI.C_YELLOW, 3, false)
 	meter_track.visible = false
 	cam_layer.add_child(meter_track)
 	meter_fill = UI.panel(Vector2(3, 3), Vector2(CAM_RECT.size.x - 6, 28), UI.C_GREEN, 14, Color(0, 0, 0, 0), 0, false)
@@ -213,16 +220,49 @@ func _set_cam_button(on: bool) -> void:
 
 
 func _apply_cam_layout() -> void:
-	if tip_label != null:
-		tip_label.size.x = 330.0 if cam_on else 560.0
 	if meter_track != null:
 		meter_track.visible = cam_on
+	if not is_instance_valid(frame):
+		return
+	if cam_on:
+		# Kamera besar di kanan; karakter, nama, dan petunjuk dirapatkan di kiri.
+		frame.position = Vector2(40, 185)
+		frame.size = Vector2(330, 300)
+		face.position.x = 15.0
+		face.size = Vector2(300, 336)
+		title_label.position = Vector2(30, 492)
+		title_label.size = Vector2(350, 70)
+		title_label.add_theme_font_size_override("font_size", 52)
+		title_label.add_theme_constant_override("outline_size", 8)
+		tip_label.position = Vector2(390, 190)
+		tip_label.size = Vector2(270, 200)
+		tip_label.add_theme_font_size_override("font_size", 28)
+		speaker.position = Vector2(400, 396)
+		if cam_button != null:
+			cam_button.position = Vector2(390, 500)
+	else:
+		frame.position = Vector2(70, 185)
+		frame.size = Vector2(540, 405)
+		face.position.x = 60.0
+		face.size = Vector2(420, 470)
+		title_label.position = Vector2(650, 190)
+		title_label.size = Vector2(580, 120)
+		title_label.add_theme_font_size_override("font_size", 96)
+		title_label.add_theme_constant_override("outline_size", 14)
+		tip_label.position = Vector2(660, 320)
+		tip_label.size = Vector2(560, 140)
+		tip_label.add_theme_font_size_override("font_size", 32)
+		speaker.position = Vector2(896, 478)
+		if cam_button != null:
+			cam_button.position = Vector2(660, 486)
 
 
 func _update_meter() -> void:
 	if meter_fill == null:
 		return
-	var w := (CAM_RECT.size.x - 6.0) * smooth
+	# Bar penuh tepat ketika skor mencapai MATCH_AT (saat itu game lanjut sendiri).
+	var ratio := clampf(smooth / MATCH_AT, 0.0, 1.0)
+	var w := (CAM_RECT.size.x - 6.0) * ratio
 	meter_fill.visible = w >= 28.0
 	meter_fill.size.x = maxf(w, 28.0)
 
@@ -264,6 +304,12 @@ func _camera_failed(message: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if auto_timer >= 0.0:
+		auto_timer += delta
+		if (auto_timer >= AUTO_MIN and not AudioManager.is_voice_playing()) or auto_timer >= AUTO_MAX:
+			auto_timer = -1.0
+			_on_continue()
+		return
 	if not cam_on:
 		return
 	poll_timer -= delta
@@ -298,9 +344,9 @@ func _process(delta: float) -> void:
 		return
 	if not face_seen:
 		face_seen = true
-		feedback_label.text = "Ayo tirukan! Kalau sudah, tekan Selesai."
+		feedback_label.text = "Ayo tirukan! Isi bar hijau sampai penuh ya!"
 	var target := WebCamera.emotion_score(index, data.get("s", {}) as Dictionary)
-	smooth = lerpf(smooth, target, 0.3)
+	smooth = lerpf(smooth, target, 0.5)
 	hold = hold + POLL if smooth >= MATCH_AT else 0.0
 	_update_meter()
 	if hold >= HOLD_NEEDED:
