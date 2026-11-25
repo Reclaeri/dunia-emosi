@@ -189,10 +189,12 @@ func _confirm_exit() -> void:
 	_quitting = true
 	SaveManager.save_progress()
 	if OS.has_feature("web"):
-		# Browser tidak mengizinkan game menutup tab sendiri, jadi tampilkan salam
-		# perpisahan dan tetap coba window.close() (berhasil bila dibuka lewat skrip).
+		# Tampilkan salam perpisahan dulu, lalu minta browser menutup tab ini.
+		# Chrome hanya mau menutup tab yang dibuka lewat skrip atau aplikasi yang
+		# sudah di-install (PWA). Bila ditolak, tab dikembalikan ke halaman pertamanya
+		# (mis. halaman baru Chrome / Edge); bila tab tak punya riwayat, kartu perpisahan tetap tampil.
 		_show_goodbye()
-		JavaScriptBridge.eval("window.close();")
+		JavaScriptBridge.eval("setTimeout(function () { try { window.open('', '_self'); } catch (e) {} window.close(); }, 700); setTimeout(function () { if (history.length > 1) { history.go(-(history.length - 1)); } }, 1500);", true)
 	else:
 		get_tree().quit()
 
@@ -200,25 +202,25 @@ func _confirm_exit() -> void:
 func _show_goodbye() -> void:
 	_close_exit_dialog()
 	var s := _make_overlay()
-	var card := UI.panel(Vector2(320, 190), Vector2(640, 360), UI.C_CREAM, 44, UI.C_GREEN, 6)
+	var card := UI.panel(Vector2(290, 190), Vector2(700, 360), UI.C_CREAM, 44, UI.C_GREEN, 6)
 	s.add_child(card)
 
 	var face := UI.picture(UI.head_crop(0), Vector2(120, 120), true)
-	face.position = Vector2(260, -62)
+	face.position = Vector2(290, -62)
 	card.add_child(face)
 
-	var title := UI.label("Terima kasih sudah bermain!", 44, UI.C_TEXT)
+	var title := UI.label("Terima kasih sudah bermain!", 40, UI.C_TEXT)
 	title.position = Vector2(0, 66)
-	title.size = Vector2(640, 70)
+	title.size = Vector2(700, 70)
 	card.add_child(title)
 
 	var sub := UI.label("Sampai jumpa lagi!\nKamu boleh menutup halaman ini.", 28, UI.C_TEXT)
 	sub.position = Vector2(20, 146)
-	sub.size = Vector2(600, 90)
+	sub.size = Vector2(660, 90)
 	card.add_child(sub)
 
 	var again := UI.button("Main Lagi", UI.C_GREEN, Vector2(260, 84), null, 38, Color.WHITE)
-	again.position = Vector2(190, 250)
+	again.position = Vector2(220, 250)
 	again.pressed.connect(func() -> void:
 		JavaScriptBridge.eval("location.reload();"))
 	card.add_child(again)
