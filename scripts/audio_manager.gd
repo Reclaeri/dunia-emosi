@@ -84,9 +84,13 @@ var _last_sfx_key := ""
 var _last_sfx_time := -1.0
 var _duck_amount := 0.0           # 0 = volume normal, 1 = ducking penuh
 var _duck_hold := 0.0
+## True di browser: suara diputar lewat pemutar audio bawaan browser (window.emAudio),
+## karena mesin audio Godot untuk web tidak mengeluarkan suara di beberapa perangkat.
+var _web_audio := false
 
 
 func _ready() -> void:
+	_web_audio = OS.has_feature("web") and bool(JavaScriptBridge.eval("typeof window.emAudio !== 'undefined'", true))
 	for bus_name in ["BGM", "SFX", "Voice"]:
 		_ensure_bus(bus_name)
 	music_player = AudioStreamPlayer.new()
@@ -106,6 +110,8 @@ func _ready() -> void:
 
 ## True bila voice-over sedang berbunyi dan memang terdengar (bus Voice tidak di-mute).
 func _voice_audible() -> bool:
+	if _web_audio:
+		return _web_voice_busy() and bool(SaveManager.settings["voice_on"]) and bool(SaveManager.settings["master_on"])
 	if voice_player == null or not voice_player.playing:
 		return false
 	var index := AudioServer.get_bus_index("Voice")
@@ -169,6 +175,7 @@ func apply_settings() -> void:
 	_set_bus("BGM", bool(s["music_on"]), float(s["music_volume"]), DUCK_BGM_DB * _duck_amount)
 	_set_bus("SFX", bool(s["sound_on"]), float(s["sound_volume"]), DUCK_SFX_DB * _duck_amount)
 	_set_bus("Voice", bool(s["voice_on"]), float(s["voice_volume"]))
+	_web_push_settings()
 
 
 func is_master_enabled() -> bool:
@@ -237,6 +244,9 @@ func play_bgm(key: String = "bgm") -> void:
 	var stream := _find_stream(MUSIC[key])
 	if stream == null:
 		return
+	if _web_audio:
+		_web_run("emAudio.bgm(%s)" % JSON.stringify(_web_url(MUSIC[key])))
+		return
 	# Router scene boleh meminta BGM berulang kali; jangan restart atau menumpuk.
 	if music_player.stream == stream and music_player.playing:
 		return
@@ -260,6 +270,9 @@ func play_sfx(key: String) -> void:
 		return
 	_last_sfx_key = key
 	_last_sfx_time = now
+	if _web_audio:
+		_web_run("emAudio.sfx(%s)" % JSON.stringify(_web_url(SFX[key])))
+		return
 	var player := sfx_players[_sfx_next]
 	_sfx_next = (_sfx_next + 1) % sfx_players.size()
 	player.stream = stream
@@ -278,6 +291,9 @@ func play_voice(voice_path: String) -> void:
 	if stream == null:
 		return
 	_voice_generation += 1
+	if _web_audio:
+		_web_run("emAudio.voice(%s)" % JSON.stringify(_web_url(_voice_path(voice_path))))
+		return
 	voice_player.stop()
 	voice_player.stream = stream
 	voice_player.play()
@@ -285,6 +301,8 @@ func play_voice(voice_path: String) -> void:
 
 func stop_voice() -> void:
 	_voice_generation += 1
+	if _web_audio:
+		_web_run("emAudio.stopVoice()")
 	if voice_player != null:
 		voice_player.stop()
 
@@ -295,6 +313,8 @@ func has_voice(voice_path: String) -> bool:
 
 
 func is_voice_playing() -> bool:
+	if _web_audio:
+		return _web_voice_busy()
 	return voice_player != null and voice_player.playing
 
 
@@ -332,6 +352,11 @@ func _play_voice_and_wait_internal(voice_path: String, request_generation: int) 
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return
+	if _web_audio:
+		_web_run("emAudio.voice(%s)" % JSON.stringify(_web_url(_voice_path(voice_path))))
+		while _web_voice_busy() and request_generation == _voice_generation:
+			await get_tree().process_frame
+		return
 	voice_player.stop()
 	voice_player.stream = stream
 	voice_player.play()
@@ -365,3 +390,37 @@ func play_celebration() -> void:
 
 func play_voice_over(path: String) -> void:
 	play_voice(path)
+
+
+# ------------------------------------------------------------------ Pemutar audio browser (web)
+func _web_url(res_path: String) -> String:
+	var p := res_path.replace("res://", "")
+	if p.get_extension() == "":
+		p += ".mp3"
+	return p
+
+
+func _web_run(code: String) -> Variant:
+	return JavaScriptBridge.eval(code, true)
+
+
+func _web_voice_busy() -> bool:
+	return bool(_web_run("emAudio.busy()"))
+
+
+func _web_push_settings() -> void:
+	if not _web_audio:
+		return
+	var s: Dictionary = SaveManager.settings
+	var config := {
+		"master": bool(s["master_on"]),
+		"bgmOn": bool(s["music_on"]),
+		"bgmVol": float(s["music_volume"]),
+		"sfxOn": bool(s["sound_on"]),
+		"sfxVol": float(s["sound_volume"]),
+		"voiceOn": bool(s["voice_on"]),
+		"voiceVol": float(s["voice_volume"]),
+		"duckBgm": db_to_linear(DUCK_BGM_DB * _duck_amount),
+		"duckSfx": db_to_linear(DUCK_SFX_DB * _duck_amount),
+	}
+	_web_run("emAudio.config(%s)" % JSON.stringify(config))
