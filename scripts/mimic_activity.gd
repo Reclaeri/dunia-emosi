@@ -1,15 +1,16 @@
 extends Control
-## Aktivitas bonus - Tirukan Ekspresi (tanpa kamera).
-## Karakter menampilkan satu ekspresi, game bertanya "Bisakah kamu membuat wajah seperti ini?",
-## anak menirukan langsung, lalu menekan Selesai dan mendapat apresiasi.
+## Aktivitas bonus - Tirukan Ekspresi.
+## Karakter menampilkan satu ekspresi, game bertanya "Bisakah kamu membuat wajah seperti ini?".
+## Dengan kamera: bar hijau = timer 5 detik. Bar bertambah selama wajah terdeteksi dan berkurang
+## bila wajah tidak terdeteksi; saat penuh game langsung lanjut ke ekspresi berikutnya.
+## Tanpa kamera (mati / tidak diizinkan): anak menekan tombol Selesai / Lanjut.
 ## Tidak ada jawaban salah, tidak ada bintang, dan tidak memengaruhi progres level.
 
 const UI = preload("res://scripts/ui_kit.gd")
 const WebCamera = preload("res://scripts/web_camera.gd")
 
 const CAM_RECT := Rect2(680, 180, 560, 370)    # pratinjau kamera (koordinat panggung), besar
-const MATCH_AT := 0.65                          # skor yang dianggap sudah mirip = bar hijau penuh
-const HOLD_NEEDED := 0.4                        # detik bar penuh ditahan sebelum lanjut otomatis
+const HOLD_NEEDED := 5.0                        # detik wajah harus terus terdeteksi = bar hijau penuh
 const AUTO_MIN := 1.6                           # jeda minimal sebelum pindah ke ekspresi berikutnya
 const AUTO_MAX := 5.0                           # batas tunggu bila suara apresiasi lama
 const POLL := 0.1                               # jeda baca skor kamera (detik)
@@ -45,7 +46,8 @@ var speaker: Button
 var auto_timer := -1.0   # >= 0: menghitung maju menuju ekspresi berikutnya
 var cam_on := false
 var face_seen := false
-var smooth := 0.0
+var face_now := false     # wajah terdeteksi pada pembacaan kamera terakhir
+var cam_ready := false    # kamera sudah siap dan memberi data
 var hold := 0.0
 var poll_timer := 0.0
 
@@ -94,8 +96,8 @@ func _show_emotion(i: int) -> void:
 	index = i
 	finished_current = false
 	busy = false
-	smooth = 0.0
 	hold = 0.0
+	face_seen = false
 	auto_timer = -1.0
 	if content != null:
 		content.queue_free()
@@ -106,7 +108,7 @@ func _show_emotion(i: int) -> void:
 	var e: Dictionary = UI.EMOTIONS[i]
 	progress_label.text = "%d / %d" % [i + 1, UI.EMOTIONS.size()]
 	_set_action("Selesai", UI.C_GREEN)
-	feedback_label.text = "Ayo tirukan! Kalau sudah, tekan Selesai."
+	feedback_label.text = "Dekatkan wajahmu ke kamera ya!" if cam_on else "Ayo tirukan! Kalau sudah, tekan Selesai."
 	feedback_label.add_theme_color_override("font_color", UI.C_TEXT)
 	explain_label.text = ""
 	# bingkai karakter
@@ -135,6 +137,7 @@ func _show_emotion(i: int) -> void:
 	speaker.pressed.connect(_play_intro)
 	content.add_child(speaker)
 	_apply_cam_layout()
+	_refresh_action()
 	_update_meter()
 	UI.float_loop(face, 8.0, 2.0)
 	UI.pop_in(frame)
@@ -144,6 +147,20 @@ func _show_emotion(i: int) -> void:
 func _play_intro() -> void:
 	var voices: Array[String] = [VOICE_NAMES[index], "vo_mimic_prompt"]
 	AudioManager.play_voice_sequence(voices, 0.25)
+
+
+## Tombol Selesai/Lanjut hanya dipakai bila kamera mati atau tidak diizinkan.
+func _refresh_action() -> void:
+	if action_button != null:
+		action_button.visible = not cam_on
+	# Tanpa tombol, teks boleh lebih lebar; dengan tombol, teks dibatasi agar tidak menabrak.
+	var w := 1120.0 if cam_on else 880.0
+	if feedback_label != null:
+		feedback_label.size.x = w
+		feedback_label.clip_text = true
+	if explain_label != null:
+		explain_label.size.x = w
+		explain_label.clip_text = true
 
 
 func _set_action(caption: String, color: Color) -> void:
@@ -166,7 +183,7 @@ func _on_finished(auto: bool = false) -> void:
 	finished_current = true
 	var last := index >= UI.EMOTIONS.size() - 1
 	var e: Dictionary = UI.EMOTIONS[index]
-	feedback_label.text = "Wah, wajahmu mirip sekali!" if auto else "Bagus sekali! Kamu pandai menirukan!"
+	feedback_label.text = "Hebat! Kamu berhasil menirukan!" if auto else "Bagus sekali! Kamu pandai menirukan!"
 	feedback_label.add_theme_color_override("font_color", Color("#4C9A2A"))
 	explain_label.text = "Kamu sudah bisa membuat wajah %s!" % String(e["name"]).to_lower()
 	AudioManager.play_sfx("correct")
@@ -178,7 +195,7 @@ func _on_finished(auto: bool = false) -> void:
 	_set_action("Selesai" if last else ("Hebat!" if auto else "Lanjut"), UI.C_GREEN)
 	UI.pop_in(action_button)
 	if auto:
-		# Bar hijau penuh: langsung lanjut ke ekspresi berikutnya setelah apresiasi.
+		# Timer 5 detik penuh: langsung lanjut ke ekspresi berikutnya setelah apresiasi.
 		busy = true
 		auto_timer = 0.0
 
@@ -260,8 +277,8 @@ func _apply_cam_layout() -> void:
 func _update_meter() -> void:
 	if meter_fill == null:
 		return
-	# Bar penuh tepat ketika skor mencapai MATCH_AT (saat itu game lanjut sendiri).
-	var ratio := clampf(smooth / MATCH_AT, 0.0, 1.0)
+	# Bar = timer: penuh tepat saat wajah sudah terdeteksi HOLD_NEEDED detik.
+	var ratio := clampf(hold / HOLD_NEEDED, 0.0, 1.0)
 	var w := (CAM_RECT.size.x - 6.0) * ratio
 	meter_fill.visible = w >= 28.0
 	meter_fill.size.x = maxf(w, 28.0)
@@ -273,15 +290,17 @@ func _toggle_camera() -> void:
 		return
 	cam_on = true
 	face_seen = false
-	smooth = 0.0
+	face_now = false
+	cam_ready = false
 	hold = 0.0
 	poll_timer = 0.0
 	WebCamera.start()
 	WebCamera.place(CAM_RECT)
 	_set_cam_button(true)
 	_apply_cam_layout()
+	_refresh_action()
 	_update_meter()
-	explain_label.text = "Kamera hanya dipakai di perangkat ini. Tidak ada foto atau video yang disimpan."
+	explain_label.text = "Kamera hanya dipakai di sini. Tidak ada foto/video disimpan."
 
 
 func _stop_camera() -> void:
@@ -289,8 +308,10 @@ func _stop_camera() -> void:
 	WebCamera.stop()
 	_set_cam_button(false)
 	_apply_cam_layout()
-	smooth = 0.0
+	cam_ready = false
+	face_now = false
 	hold = 0.0
+	_refresh_action()
 	_update_meter()
 	if not finished_current:
 		feedback_label.text = "Ayo tirukan! Kalau sudah, tekan Selesai."
@@ -313,41 +334,46 @@ func _process(delta: float) -> void:
 	if not cam_on:
 		return
 	poll_timer -= delta
-	if poll_timer > 0.0:
+	if poll_timer <= 0.0:
+		poll_timer = POLL
+		_poll_camera()
+	if not cam_ready or finished_current:
 		return
-	poll_timer = POLL
+	# Timer: bertambah selama wajah terdeteksi, berkurang bila tidak.
+	if face_now:
+		hold = minf(hold + delta, HOLD_NEEDED)
+	else:
+		hold = maxf(hold - delta, 0.0)
+	_update_meter()
+	if hold >= HOLD_NEEDED:
+		_on_finished(true)
+
+
+func _poll_camera() -> void:
 	var data := WebCamera.read()
+	cam_ready = false
+	face_now = false
 	match String(data.get("state", "off")):
 		"loading":
 			if not finished_current:
 				feedback_label.text = "Menyiapkan kamera... tunggu sebentar ya!"
 			return
 		"denied":
-			_camera_failed("Kamera belum diizinkan. Tidak apa-apa, kita main tanpa kamera ya!")
+			_camera_failed("Kamera belum diizinkan. Kita main tanpa kamera ya!")
 			return
 		"error":
-			_camera_failed("Kamera tidak bisa dipakai. Kita main tanpa kamera ya!")
+			_camera_failed("Kamera tidak bisa dipakai. Kita main tanpa kamera!")
 			return
 		"ready":
-			pass
+			cam_ready = true
 		_:
 			return
 	if finished_current:
 		return
-	if not bool(data.get("face", false)):
-		smooth = lerpf(smooth, 0.0, 0.3)
-		hold = 0.0
-		_update_meter()
-		if face_seen or feedback_label.text.begins_with("Menyiapkan"):
-			face_seen = false
-			feedback_label.text = "Aku belum melihat wajahmu. Dekatkan wajahmu ke kamera ya!"
-		return
-	if not face_seen:
+	face_now = bool(data.get("face", false))
+	if face_now and not face_seen:
 		face_seen = true
-		feedback_label.text = "Ayo tirukan! Isi bar hijau sampai penuh ya!"
-	var target := WebCamera.emotion_score(index, data.get("s", {}) as Dictionary)
-	smooth = lerpf(smooth, target, 0.5)
-	hold = hold + POLL if smooth >= MATCH_AT else 0.0
-	_update_meter()
-	if hold >= HOLD_NEEDED:
-		_on_finished(true)
+		feedback_label.text = "Wajahmu terlihat! Tahan sampai bar hijau penuh ya!"
+	elif not face_now and (face_seen or feedback_label.text.begins_with("Menyiapkan")):
+		face_seen = false
+		feedback_label.text = "Wajahmu belum terlihat. Dekatkan ke kamera ya!"

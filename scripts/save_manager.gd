@@ -2,10 +2,10 @@ extends Node
 ## Menyimpan progres level, bintang, dan pengaturan suara ke user://.
 
 const SAVE_PATH := "user://emotion_match_progress.cfg"
-const ACTIVITIES := 3
+const ACTIVITIES := 4
 const LEVELS := 5
 
-## 15 slot (3 aktivitas x 5 level). 1 = level selesai (dan 1 bintang didapat).
+## 20 slot (4 aktivitas x 5 level). 1 = level selesai (dan 1 bintang didapat).
 var level_stars: Array = []
 var total_stars := 0
 var settings := {
@@ -35,6 +35,18 @@ func _reset_progress() -> void:
 ## Pengaturan suara (musik, efek, dubbing) tetap dipertahankan.
 func reset_progress() -> void:
 	_reset_progress()
+	save_progress()
+
+
+## Mengulang satu aktivitas saja; progres aktivitas lain dan pengaturan suara tidak berubah.
+func reset_activity(activity: int) -> void:
+	if activity < 0 or activity >= ACTIVITIES:
+		return
+	for level in range(LEVELS):
+		level_stars[_slot(activity, level)] = 0
+	total_stars = 0
+	for value in level_stars:
+		total_stars += int(value)
 	save_progress()
 
 
@@ -105,13 +117,16 @@ func load_progress() -> void:
 	if config.load(SAVE_PATH) != OK:
 		return
 	var stored: Variant = config.get_value("progress", "level_stars", [])
-	if stored is Array and (stored as Array).size() == ACTIVITIES * LEVELS:
+	# Progres lama (mis. 15 slot dari 3 aktivitas) tetap dipakai; slot aktivitas baru diisi 0.
+	if stored is Array and (stored as Array).size() > 0 and (stored as Array).size() <= ACTIVITIES * LEVELS and (stored as Array).size() % LEVELS == 0:
 		level_stars = []
 		total_stars = 0
 		for value in stored:
 			var v := 1 if int(value) > 0 else 0
 			level_stars.append(v)
 			total_stars += v
+		while level_stars.size() < ACTIVITIES * LEVELS:
+			level_stars.append(0)
 	settings["master_on"] = bool(config.get_value("settings", "master_on", true))
 	settings["music_on"] = bool(config.get_value("settings", "music_on", true))
 	settings["music_volume"] = clampf(float(config.get_value("settings", "music_volume", 0.7)), 0.0, 1.0)

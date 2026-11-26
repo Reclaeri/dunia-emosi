@@ -12,7 +12,7 @@ var answer_buttons: Array[Button] = []
 var feedback_label: Label
 var explain_label: Label
 var next_button: Button
-var star_label: Label
+var star_icons: Array[TextureRect] = []
 var next_busy := false
 var wrong_message := "Yuk, coba lagi! Kamu pasti bisa."
 var correct_emotion := 0
@@ -74,8 +74,7 @@ func _go_selection() -> void:
 
 func _build_header() -> void:
 	UI.header(stage, "Belajar Mandiri", _go_selection)
-	star_label = UI.star_counter(stage, Vector2(930, 25))
-	stage.add_child(UI.pill("%d / %d" % [level + 1, SaveManager.LEVELS], Vector2(1100, 26), Vector2(150, 60), UI.C_BLUE.lightened(0.4), 32))
+	star_icons = UI.level_stars(stage, activity, Vector2(900, 22))
 
 
 func _question_pill(text: String) -> void:
@@ -158,7 +157,7 @@ func _on_correct(button: Button) -> void:
 func _complete_level(burst_center: Vector2, play_correct_sfx: bool = true) -> void:
 	solved = true
 	var earned_star := SaveManager.complete_level(activity, level)
-	star_label.text = str(SaveManager.total_stars)
+	UI.refresh_level_stars(star_icons, activity, level)
 	if play_correct_sfx:
 		AudioManager.play_sfx("correct")
 	var praise_voices: Array[String] = ["vo_correct"]

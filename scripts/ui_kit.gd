@@ -438,6 +438,29 @@ static func star_counter(parent: Node, pos: Vector2) -> Label:
 	return l
 
 
+## Baris lima bintang: satu bintang menyala untuk setiap level yang sudah selesai pada aktivitas ini.
+static func level_stars(parent: Node, activity: int, pos: Vector2) -> Array[TextureRect]:
+	var p := panel(pos, Vector2(340, 70), C_CREAM, 35, C_YELLOW, 3)
+	parent.add_child(p)
+	var icons: Array[TextureRect] = []
+	for k in range(SaveManager.LEVELS):
+		icons.append(deco(p, D_STAR_S, Vector2(16 + k * 62, 10), Vector2(50, 50)))
+	refresh_level_stars(icons, activity, -1)
+	return icons
+
+
+## Menyalakan bintang level yang selesai. pop_level >= 0: bintang level itu dianimasikan.
+static func refresh_level_stars(icons: Array[TextureRect], activity: int, pop_level: int) -> void:
+	for k in range(icons.size()):
+		var s: TextureRect = icons[k]
+		var done: bool = SaveManager.is_level_done(activity, k)
+		s.modulate = Color.WHITE if done else Color(0.55, 0.55, 0.6, 0.7)
+		if done and k == pop_level:
+			s.scale = Vector2(1.7, 1.7)
+			var tw := s.create_tween()
+			tw.tween_property(s, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
 ## Header standar: tombol kembali/home di kiri atas + judul pill.
 static func header(stage_node: Control, title: String, back: Callable, back_icon: Rect2 = I_HOME, back_color: Color = C_PURPLE, centered: bool = false) -> Button:
 	var home := round_button(icon(back_icon), back_color, 78.0)
