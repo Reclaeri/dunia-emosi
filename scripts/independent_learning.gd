@@ -1,41 +1,53 @@
 extends Control
-## Halaman 4 - Belajar Mandiri: empat aktivitas, masing-masing lima level.
-## Aktivitas ke-4 "Apa yang Harus Aku Lakukan?" membuka halaman pemilihan cerita.
+## Halaman Belajar Mandiri - "Peta Bintang": lima dunia ajaib berbentuk bola cahaya yang
+## melayang di sepanjang jalan bintang. Menekan bola langsung memulai level berikutnya yang
+## belum selesai; lima permata kecil di bawahnya adalah level 1-5.
 
 const UI = preload("res://scripts/ui_kit.gd")
 const LockIcon = preload("res://scripts/lock_icon.gd")
 const StoryData = preload("res://scripts/apa_yang_harus_aku_lakukan/story_data.gd")
 
-const TITLES := ["Tebak Emosi", "Cocokkan Emosi", "Kenali Situasi", "Apa yang Harus Aku Lakukan?"]
-const DESCS := [
-	"Lihat wajahnya, tebak perasaannya!",
-	"Tarik garis ke emosi yang cocok!",
-	"Lihat ceritanya, apa perasaannya?",
-	"Bantu teman memilih tindakan yang baik!",
-]
-const COLORS := [Color("#FFC94A"), Color("#69A9F5"), Color("#B58BEA"), Color("#FF9991")]
-const STORY_ACTIVITY := 3
+const TITLES := ["Tebak Emosi", "Cocokkan Emosi", "Kenali Situasi", "Apa yang Harus Aku Lakukan?", "Urutkan Ceritanya"]
+const COLORS := [Color("#FFC94A"), Color("#69A9F5"), Color("#B58BEA"), Color("#FF9991"), Color("#91D65B")]
+const SEQ_THUMB := "res://assets/apa_yang_harus_aku_lakukan/thumbnails/thumb_seq.png"
 
-const COLS := 4
-const COL_W := 292.0
-const COL_GAP := 20.0
-const BTN := 44.0
-const BTN_GAP := 54.0
+# Potongan kecil dari "paket dekorasi.png" untuk suasana fantasi.
+const D_BUTTERFLY := [Rect2(30, 540, 165, 105), Rect2(220, 540, 155, 105), Rect2(400, 540, 180, 105), Rect2(605, 545, 140, 100)]
+const D_SHOOTING := Rect2(765, 325, 250, 115)
+
+const COLS := 5
+const CENTERS := [Vector2(140, 300), Vector2(390, 440), Vector2(640, 300), Vector2(890, 440), Vector2(1140, 300)]
+const GROUP_SIZE := Vector2(250, 316)
+const ORB := 176.0
+const ORB_CENTER := Vector2(125, 113)
+const GEM := 36.0
+const GEM_STEP := 44.0
+
+const CIRCLE_SHADER := "shader_type canvas_item;\nvoid fragment() {\n\tfloat d = length(UV - vec2(0.5));\n\tCOLOR = texture(TEXTURE, UV);\n\tCOLOR.a *= 1.0 - smoothstep(0.485, 0.5, d);\n}\n"
 
 var stage: Control
 var reset_layer: Control
+var focus_activity := -1   # aktivitas yang disarankan dimainkan berikutnya
+var circle_material: ShaderMaterial
 
 
 func _ready() -> void:
 	UI.background(self, UI.BG_MAIN)
+	_build_tint()
 	stage = UI.stage(self)
+	circle_material = ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = CIRCLE_SHADER
+	circle_material.shader = sh
 	AudioManager.play_voice("vo_start_game")
+	_build_sky()
 	UI.header(stage, "Belajar Mandiri", _go_menu)
 	UI.star_counter(stage, Vector2(1100, 26))
-	var sub := UI.pill("Selesaikan level satu per satu dan kumpulkan bintang!", Vector2(250, 104), Vector2(780, 50), UI.C_CREAM, 26)
-	stage.add_child(sub)
+	stage.add_child(UI.pill("Ikuti jalan bintang dan kumpulkan semua bintangnya!", Vector2(250, 104), Vector2(780, 50), UI.C_CREAM, 26))
+	focus_activity = _next_activity()
+	_build_trail()
 	for a in range(COLS):
-		_build_column(a)
+		_build_world(a)
 	_build_reset_button()
 
 
@@ -43,91 +55,121 @@ func _go_menu() -> void:
 	GameManager.go("main_menu")
 
 
-func _thumbnail(a: int, parent: Control) -> void:
-	var t := TextureRect.new()
-	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+# ------------------------------------------------------------------ suasana fantasi
+
+## Lapisan warna senja agar ruangan terasa seperti negeri ajaib.
+func _build_tint() -> void:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	g.colors = PackedColorArray([Color(0.36, 0.25, 0.7, 0.5), Color(0.55, 0.4, 0.85, 0.12), Color(1.0, 0.6, 0.8, 0.22)])
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	var tint := TextureRect.new()
+	tint.texture = gt
+	tint.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tint.stretch_mode = TextureRect.STRETCH_SCALE
+	tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(tint)
+
+
+func _build_sky() -> void:
+	# Awan melayang pelan
+	var clouds := [[UI.D_CLOUD1, Vector2(210, 120), 150.0, 70.0, 0.0], [UI.D_CLOUD3, Vector2(230, 130), 640.0, 95.0, 0.4], [UI.D_CLOUD2, Vector2(180, 108), 960.0, 80.0, 0.75]]
+	for c in clouds:
+		var cloud := UI.deco(stage, c[0], Vector2(1320, 96.0 + float(c[4]) * 60.0), c[1])
+		cloud.modulate.a = 0.85
+		_drift(cloud, 1320.0, -300.0, float(c[3]), float(c[4]))
+	# Bintang dan kilau berkelap-kelip
+	var sparks := [
+		[UI.D_SPARK, Vector2(60, 190), 34.0], [UI.D_STAR_S, Vector2(330, 205), 26.0], [UI.D_SPARK, Vector2(520, 180), 30.0],
+		[UI.D_STAR_PINK, Vector2(760, 200), 28.0], [UI.D_SPARK, Vector2(980, 185), 34.0], [UI.D_STAR_BLUE, Vector2(1210, 215), 30.0],
+		[UI.D_STAR_S, Vector2(80, 520), 28.0], [UI.D_SPARK, Vector2(265, 610), 30.0], [UI.D_STAR_PINK, Vector2(515, 660), 26.0],
+		[UI.D_SPARK, Vector2(770, 640), 32.0], [UI.D_STAR_BLUE, Vector2(1010, 655), 28.0], [UI.D_STAR_S, Vector2(1195, 560), 30.0],
+		[UI.D_SPARK, Vector2(640, 585), 24.0], [UI.D_STAR_PINK, Vector2(395, 335), 22.0], [UI.D_SPARK, Vector2(890, 335), 22.0],
+	]
+	for i in range(sparks.size()):
+		var sp: Array = sparks[i]
+		var px: float = sp[2]
+		var star := UI.deco(stage, sp[0], sp[1], Vector2(px, px))
+		var tw := star.create_tween().set_loops()
+		tw.tween_interval(0.25 * float(i % 6))
+		tw.tween_property(star, "modulate:a", 0.25, 0.9).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(star, "modulate:a", 1.0, 0.9).set_trans(Tween.TRANS_SINE)
+	# Dua kupu-kupu terbang berputar
+	_flutter(D_BUTTERFLY[0], Vector2(80, 420), Vector2(210, 380), 4.0)
+	_flutter(D_BUTTERFLY[2], Vector2(1170, 640), Vector2(1020, 585), 5.0)
+	# Bintang jatuh sesekali
+	var shoot := UI.deco(stage, D_SHOOTING, Vector2(1320, 110), Vector2(170, 78))
+	shoot.modulate.a = 0.0
+	var st := shoot.create_tween().set_loops()
+	st.tween_interval(6.0)
+	st.tween_callback(func() -> void:
+		shoot.position = Vector2(1320, 120)
+		shoot.modulate.a = 1.0)
+	st.tween_property(shoot, "position", Vector2(-240, 360), 1.9).set_trans(Tween.TRANS_SINE)
+	st.tween_property(shoot, "modulate:a", 0.0, 0.2)
+
+
+func _drift(node: Control, from_x: float, to_x: float, duration: float, phase: float) -> void:
+	var tw := node.create_tween().set_loops()
+	tw.tween_property(node, "position:x", to_x, duration).from(from_x)
+	tw.pause()
+	tw.custom_step(duration * phase)
+	tw.play()
+
+
+func _flutter(rect: Rect2, a: Vector2, b: Vector2, period: float) -> void:
+	var fly := UI.deco(stage, rect, a, Vector2(64, 42))
+	var tw := fly.create_tween().set_loops()
+	tw.tween_property(fly, "position", b, period).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(fly, "position", a, period).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	var flap := fly.create_tween().set_loops()
+	flap.tween_property(fly, "scale", Vector2(0.75, 1.0), 0.16)
+	flap.tween_property(fly, "scale", Vector2(1.0, 1.0), 0.16)
+
+
+## Jalan bintang berkelok yang menghubungkan kelima dunia.
+func _build_trail() -> void:
+	for i in range(COLS - 1):
+		var p0: Vector2 = CENTERS[i] + Vector2(0, 20)
+		var p2: Vector2 = CENTERS[i + 1] + Vector2(0, 20)
+		var ctrl := (p0 + p2) * 0.5 + Vector2(0, -80.0 if i % 2 == 0 else 80.0)
+		for k in range(1, 6):
+			var t := 0.22 + 0.56 * float(k - 1) / 4.0
+			var pt := p0.lerp(ctrl, t).lerp(ctrl.lerp(p2, t), t)
+			var big := k % 2 == 1
+			var px := 30.0 if big else 20.0
+			var dot := UI.deco(stage, UI.D_SPARK if big else UI.D_STAR_S, pt - Vector2(px, px) * 0.5, Vector2(px, px))
+			dot.modulate.a = 0.9
+			var tw := dot.create_tween().set_loops()
+			tw.tween_interval(0.15 * float(k + i))
+			tw.tween_property(dot, "scale", Vector2(1.25, 1.25), 0.7).set_trans(Tween.TRANS_SINE)
+			tw.tween_property(dot, "scale", Vector2.ONE, 0.7).set_trans(Tween.TRANS_SINE)
+
+
+# ------------------------------------------------------------------ dunia (aktivitas)
+
+func _thumb_texture(a: int) -> Texture2D:
 	if a == 0:
-		t.texture = UI.head_crop(3)
-	elif a == 1:
-		t.texture = UI.head_crop(2)
-	elif a == 2:
-		t.texture = UI.tex(UI.EMOTIONS[0]["before"])
-	else:
-		t.texture = UI.tex(StoryData.thumbnail(0))
-	t.position = Vector2(0, 0)
-	t.size = parent.size
-	parent.add_child(t)
+		return UI.head_crop(3)
+	if a == 1:
+		return UI.head_crop(2)
+	if a == 2:
+		return UI.tex(UI.EMOTIONS[0]["before"])
+	if a == 3:
+		return UI.tex(StoryData.thumbnail(0))
+	return UI.tex(SEQ_THUMB)
 
 
-func _build_column(a: int) -> void:
-	var total_w := COLS * COL_W + (COLS - 1) * COL_GAP
-	var x := (1280.0 - total_w) * 0.5 + a * (COL_W + COL_GAP)
-	var unlocked: bool = SaveManager.is_activity_unlocked(a)
-	var color: Color = COLORS[a]
-	var col := UI.panel(Vector2(x, 172), Vector2(COL_W, 490), UI.C_CREAM, 40, color, 5)
-	stage.add_child(col)
-	var title := UI.label("%d. %s" % [a + 1, TITLES[a]], 26, UI.C_TEXT)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.position = Vector2(8, 10)
-	title.size = Vector2(COL_W - 16.0, 64)
-	col.add_child(title)
-	var thumb := Panel.new()
-	thumb.position = Vector2(16, 78)
-	thumb.size = Vector2(COL_W - 32.0, 200)
-	thumb.clip_contents = true
-	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	thumb.add_theme_stylebox_override("panel", UI.box(color.lightened(0.5), 28, color, 4, -1, false))
-	col.add_child(thumb)
-	_thumbnail(a, thumb)
-	if a == STORY_ACTIVITY:
-		_add_story_entry(col, thumb, unlocked)
-	var desc := UI.label(DESCS[a], 20, UI.C_TEXT)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.position = Vector2(16, 288)
-	desc.size = Vector2(COL_W - 32.0, 62)
-	col.add_child(desc)
-	for l in range(SaveManager.LEVELS):
-		_add_level_button(col, a, l, color)
-	var done: int = SaveManager.done_count(a)
-	var unit := "cerita" if a == STORY_ACTIVITY else "level"
-	var progress := UI.label("%d dari 5 %s selesai" % [done, unit], 22, UI.C_TEXT)
-	progress.position = Vector2(8, 424)
-	progress.size = Vector2(COL_W - 16.0, 40)
-	col.add_child(progress)
-	if not unlocked:
-		var veil := UI.panel(Vector2(0, 0), Vector2(COL_W, 490), Color(0.93, 0.9, 0.95, 0.72), 40, Color(0, 0, 0, 0), 0, false)
-		veil.mouse_filter = Control.MOUSE_FILTER_STOP
-		col.add_child(veil)
-		var lock := LockIcon.new()
-		lock.size = Vector2(110, 110)
-		lock.position = Vector2((COL_W - 110.0) * 0.5, 150)
-		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		veil.add_child(lock)
-		var msg := UI.label("Selesaikan aktivitas %d dulu ya!" % a, 26, UI.C_TEXT)
-		msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		msg.position = Vector2(20, 275)
-		msg.size = Vector2(COL_W - 40.0, 80)
-		veil.add_child(msg)
-	UI.pop_in(col, 0.1 * a)
-
-
-## Aktivitas ke-4: menekan gambar langsung memulai cerita pertama yang belum selesai.
-func _add_story_entry(col: Control, thumb: Control, unlocked: bool) -> void:
-	if not unlocked:
-		return
-	var tap := Button.new()
-	tap.position = thumb.position
-	tap.size = thumb.size
-	tap.focus_mode = Control.FOCUS_NONE
-	tap.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
-		tap.add_theme_stylebox_override(style_name, StyleBoxEmpty.new())
-	tap.pressed.connect(func() -> void:
-		AudioManager.play_sfx("click")
-		GameManager.start_level(STORY_ACTIVITY, _first_open_level(STORY_ACTIVITY)))
-	col.add_child(tap)
+## Aktivitas pertama yang terbuka tetapi belum selesai semua levelnya (-1 bila semua selesai).
+func _next_activity() -> int:
+	for a in range(COLS):
+		if SaveManager.is_activity_unlocked(a) and SaveManager.done_count(a) < SaveManager.LEVELS:
+			return a
+	return -1
 
 
 func _first_open_level(a: int) -> int:
@@ -137,7 +179,98 @@ func _first_open_level(a: int) -> int:
 	return 0
 
 
-func _add_level_button(col: Control, a: int, l: int, color: Color) -> void:
+func _build_world(a: int) -> void:
+	var unlocked: bool = SaveManager.is_activity_unlocked(a)
+	var done: int = SaveManager.done_count(a)
+	var color: Color = COLORS[a]
+	var is_focus := a == focus_activity
+	var center: Vector2 = CENTERS[a]
+
+	var group := Control.new()
+	group.name = "World%d" % (a + 1)
+	group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	group.position = center - ORB_CENTER
+	group.size = GROUP_SIZE
+	stage.add_child(group)
+
+	# Cahaya lembut di belakang bola
+	var halo_size := ORB + 32.0
+	var halo := UI.panel(ORB_CENTER - Vector2(halo_size, halo_size) * 0.5, Vector2(halo_size, halo_size), Color(color.lightened(0.4), 0.4), int(halo_size * 0.5), Color(color, 0.7), 4, false)
+	halo.pivot_offset = Vector2(halo_size, halo_size) * 0.5
+	group.add_child(halo)
+	var pulse := halo.create_tween().set_loops()
+	pulse.tween_interval(0.2 * float(a))
+	pulse.tween_property(halo, "scale", Vector2(1.09, 1.09) if is_focus else Vector2(1.04, 1.04), 1.3).set_trans(Tween.TRANS_SINE)
+	pulse.tween_property(halo, "scale", Vector2.ONE, 1.3).set_trans(Tween.TRANS_SINE)
+
+	# Bola utama (tombol bulat) berisi gambar aktivitas
+	var orb := Button.new()
+	orb.name = "Orb"
+	orb.position = ORB_CENTER - Vector2(ORB, ORB) * 0.5
+	orb.size = Vector2(ORB, ORB)
+	orb.custom_minimum_size = Vector2(ORB, ORB)
+	orb.pivot_offset = Vector2(ORB, ORB) * 0.5
+	orb.focus_mode = Control.FOCUS_NONE
+	orb.disabled = not unlocked
+	orb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var radius := int(ORB * 0.5)
+	orb.add_theme_stylebox_override("normal", UI.box(UI.C_CREAM, radius, color, 8))
+	orb.add_theme_stylebox_override("hover", UI.box(UI.C_CREAM.lightened(0.5), radius, color.lightened(0.15), 9))
+	orb.add_theme_stylebox_override("pressed", UI.box(UI.C_CREAM.darkened(0.05), radius, color, 8))
+	orb.add_theme_stylebox_override("disabled", UI.box(UI.C_CREAM, radius, color, 8))
+	orb.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	UI._wire_button(orb)
+	var activity := a
+	orb.pressed.connect(func() -> void:
+		GameManager.start_level(activity, _first_open_level(activity)))
+	group.add_child(orb)
+	var pic := UI.picture(_thumb_texture(a), Vector2(ORB - 20.0, ORB - 20.0), true)
+	pic.position = Vector2(10, 10)
+	pic.material = circle_material
+	orb.add_child(pic)
+
+	# Nomor dunia
+	group.add_child(UI.pill(str(a + 1), Vector2(26, 14), Vector2(46, 46), color, 28))
+	if done >= SaveManager.LEVELS:
+		var star := UI.deco(group, UI.D_STAR, Vector2(GROUP_SIZE.x - 92.0, 6), Vector2(56, 52))
+		star.name = "AllDoneStar"
+	elif is_focus:
+		group.add_child(UI.pill("Ayo main!", Vector2(50, -26), Vector2(150, 36), UI.C_GREEN, 22, Color.WHITE))
+
+	# Terkunci: selubung bulat + gembok
+	if not unlocked:
+		var veil := UI.panel(Vector2(0, 0), Vector2(ORB, ORB), Color(0.93, 0.9, 0.95, 0.78), radius, Color(0, 0, 0, 0), 0, false)
+		veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		orb.add_child(veil)
+		var lock := LockIcon.new()
+		lock.size = Vector2(64, 64)
+		lock.position = Vector2((ORB - 64.0) * 0.5, 30)
+		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		veil.add_child(lock)
+		var msg := UI.label("Selesaikan dunia %d dulu ya!" % a, 18, UI.C_TEXT)
+		msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		msg.position = Vector2(18, 100)
+		msg.size = Vector2(ORB - 36.0, 56)
+		veil.add_child(msg)
+
+	# Papan nama
+	var name_panel := UI.panel(Vector2(9, 210), Vector2(232, 60), UI.C_CREAM, 26, color, 4)
+	group.add_child(name_panel)
+	var title := UI.label(String(TITLES[a]), 21, UI.C_TEXT)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.position = Vector2(8, 2)
+	title.size = Vector2(216, 56)
+	name_panel.add_child(title)
+
+	# Lima permata level
+	for l in range(SaveManager.LEVELS):
+		_add_gem(group, a, l, color)
+
+	UI.pop_in(group, 0.09 * a)
+	UI.float_loop(group, 9.0 if is_focus else 5.0, 3.0 + 0.35 * float(a))
+
+
+func _add_gem(group: Control, a: int, l: int, color: Color) -> void:
 	var done: bool = SaveManager.is_level_done(a, l)
 	var open: bool = SaveManager.is_level_unlocked(a, l)
 	var base := Color("#C9C2D0")
@@ -145,23 +278,23 @@ func _add_level_button(col: Control, a: int, l: int, color: Color) -> void:
 		base = UI.C_GREEN
 	elif open:
 		base = color
-	var b := UI.button("" if not open else str(l + 1), base, Vector2(BTN, BTN), null, 26, UI.C_TEXT, false, true)
-	b.position = Vector2(16 + l * BTN_GAP, 364)
+	var b := UI.button("" if not open else str(l + 1), base, Vector2(GEM, GEM), null, 22, UI.C_TEXT, false, true)
+	b.position = Vector2(19.0 + l * GEM_STEP, 280)
 	b.disabled = not open
 	if not open:
 		var lock := LockIcon.new()
-		lock.size = Vector2(28, 28)
-		lock.position = Vector2(8, 8)
+		lock.size = Vector2(24, 24)
+		lock.position = Vector2(6, 6)
 		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(lock)
 	if done:
-		var star := UI.deco(b, UI.D_STAR_S, Vector2(26, -12), Vector2(24, 22))
+		var star := UI.deco(b, UI.D_STAR_S, Vector2(22, -12), Vector2(22, 20))
 		star.name = "DoneStar"
 	var activity := a
 	var level := l
 	b.pressed.connect(func() -> void:
 		GameManager.start_level(activity, level))
-	col.add_child(b)
+	group.add_child(b)
 
 
 # ------------------------------------------------------------------ Reset progres

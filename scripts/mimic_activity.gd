@@ -26,7 +26,9 @@ const TIPS := [
 
 var stage: Control
 var content: Control
-var progress_label: Label
+var progress_stars: Array = []
+var idle_tween: Tween
+var meter_star: TextureRect
 var feedback_label: Label
 var explain_label: Label
 var action_button: Button
@@ -55,11 +57,13 @@ var poll_timer := 0.0
 func _ready() -> void:
 	UI.background(self, UI.BG_LEARN)
 	stage = UI.stage(self)
+	# hati dan bintang kecil naik pelan di latar
+	UI.rise_particles(stage, [UI.D_STAR_S, UI.D_HEART_S, UI.D_SPARK], 7, Rect2(0, 150, 1280, 600), Vector2(22, 38), Vector2(8.0, 14.0))
 	UI.header(stage, "Tirukan Ekspresi", _go_home, UI.I_HOME, UI.C_PURPLE)
-	var pill := UI.pill("1 / 5", Vector2(1100, 26), Vector2(150, 60), UI.C_BLUE.lightened(0.4), 32)
-	stage.add_child(pill)
-	progress_label = pill.get_meta("label") as Label
-	stage.add_child(UI.pill("Bisakah kamu membuat wajah seperti ini?", Vector2(50, 104), Vector2(1180, 64), UI.C_CREAM, 30))
+	_build_progress()
+	var prompt := UI.pill("Bisakah kamu membuat wajah seperti ini?", Vector2(50, 104), Vector2(1180, 64), UI.C_CREAM, 30)
+	stage.add_child(prompt)
+	UI.breathe(prompt, 0.012, 2.6)
 	_build_bar()
 	_build_camera_ui()
 	_show_emotion(0)
@@ -72,6 +76,27 @@ func _exit_tree() -> void:
 
 func _go_home() -> void:
 	GameManager.go("main_menu")
+
+
+## Lima bintang di kanan atas: bintang menyala untuk emosi yang sudah/sedang ditirukan.
+func _build_progress() -> void:
+	var panel := UI.panel(Vector2(900, 22), Vector2(340, 70), UI.C_CREAM, 35, UI.C_YELLOW, 3)
+	stage.add_child(panel)
+	progress_stars.clear()
+	for k in range(UI.EMOTIONS.size()):
+		progress_stars.append(UI.deco(panel, UI.D_STAR_S, Vector2(16 + k * 62, 10), Vector2(50, 50)))
+
+
+func _update_progress() -> void:
+	for k in range(progress_stars.size()):
+		var st := progress_stars[k] as TextureRect
+		st.modulate = Color.WHITE if k <= index else Color(0.55, 0.55, 0.6, 0.7)
+		if k == index:
+			st.scale = Vector2(1.7, 1.7)
+			var tw := st.create_tween()
+			tw.tween_property(st, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		else:
+			st.scale = Vector2.ONE
 
 
 func _build_bar() -> void:
@@ -106,7 +131,7 @@ func _show_emotion(i: int) -> void:
 	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stage.add_child(content)
 	var e: Dictionary = UI.EMOTIONS[i]
-	progress_label.text = "%d / %d" % [i + 1, UI.EMOTIONS.size()]
+	_update_progress()
 	_set_action("Selesai", UI.C_GREEN)
 	feedback_label.text = "Dekatkan wajahmu ke kamera ya!" if cam_on else "Ayo tirukan! Kalau sudah, tekan Selesai."
 	feedback_label.add_theme_color_override("font_color", UI.C_TEXT)
@@ -120,7 +145,7 @@ func _show_emotion(i: int) -> void:
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	face.position = Vector2(60, 8)
+	face.position = Vector2(60, 40)   # ada ruang di atas kepala supaya lompatan tidak terpotong bingkai
 	face.size = Vector2(420, 470)
 	frame.add_child(face)
 	UI.deco(content, UI.D_STAR_S, Vector2(30, 190), Vector2(50, 46), -12.0)
@@ -139,8 +164,21 @@ func _show_emotion(i: int) -> void:
 	_apply_cam_layout()
 	_refresh_action()
 	_update_meter()
-	UI.float_loop(face, 8.0, 2.0)
+	# karakter bergerak sesuai emosinya + partikel di dalam bingkai
+	idle_tween = UI.emotion_idle(face, i)
+	var fx := UI.emotion_fx(frame, i, Rect2(8, 8, frame.size.x - 16, frame.size.y - 16))
+	frame.move_child(fx, 0)
+	# garis tepi bingkai berdenyut antara putih dan warna emosi
+	var dark: Color = e["dark"]
+	var sb := frame.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		var ring := frame.create_tween().set_loops()
+		ring.tween_property(sb, "border_color", dark, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		ring.tween_property(sb, "border_color", Color.WHITE, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	UI.pop_in(frame)
+	UI.pop_in(title_label, 0.12)
+	UI.pop_in(tip_label, 0.22)
+	UI.pop_in(speaker, 0.3)
 	_play_intro()
 
 
@@ -189,7 +227,18 @@ func _on_finished(auto: bool = false) -> void:
 	AudioManager.play_sfx("correct")
 	var voices: Array[String] = ["vo_mimic_done" if last else "vo_mimic_praise"]
 	AudioManager.play_voice_sequence(voices, 0.2)
-	UI.star_burst(stage, Vector2(340, 390), 14)
+	var burst_at := frame.position + frame.size * 0.5
+	UI.star_burst(stage, burst_at, 14)
+	UI.praise_badge(stage, "Hebat!", burst_at)
+	if idle_tween != null:
+		idle_tween.kill()
+	if is_instance_valid(face):
+		var cheering := face
+		var cheer_index := index
+		var cheer_tween := UI.cheer(cheering)
+		cheer_tween.finished.connect(func() -> void:
+			if is_instance_valid(cheering):
+				idle_tween = UI.emotion_idle(cheering, cheer_index))
 	if last:
 		UI.confetti(stage, 50)
 	_set_action("Selesai" if last else ("Hebat!" if auto else "Lanjut"), UI.C_GREEN)
@@ -224,8 +273,12 @@ func _build_camera_ui() -> void:
 	meter_track = UI.panel(Vector2(CAM_RECT.position.x, CAM_RECT.end.y + 8.0), Vector2(CAM_RECT.size.x, 34), Color.WHITE, 17, UI.C_YELLOW, 3, false)
 	meter_track.visible = false
 	cam_layer.add_child(meter_track)
-	meter_fill = UI.panel(Vector2(3, 3), Vector2(CAM_RECT.size.x - 6, 28), UI.C_GREEN, 14, Color(0, 0, 0, 0), 0, false)
+	meter_fill = UI.panel(Vector2(3, 3), Vector2(CAM_RECT.size.x - 6, 28), Color.WHITE, 14, Color(0, 0, 0, 0), 0, false)
+	meter_fill.modulate = UI.C_YELLOW
 	meter_track.add_child(meter_fill)
+	# bintang di ujung bar: ikut maju dan berputar saat bar terisi
+	meter_star = UI.deco(meter_track, UI.D_STAR, Vector2(0, -9), Vector2(46, 46))
+	meter_star.visible = false
 
 
 func _set_cam_button(on: bool) -> void:
@@ -282,6 +335,11 @@ func _update_meter() -> void:
 	var w := (CAM_RECT.size.x - 6.0) * ratio
 	meter_fill.visible = w >= 28.0
 	meter_fill.size.x = maxf(w, 28.0)
+	meter_fill.modulate = UI.C_YELLOW.lerp(UI.C_GREEN, ratio)
+	if meter_star != null:
+		meter_star.visible = cam_on and w >= 28.0
+		meter_star.position = Vector2(maxf(w, 28.0) - 18.0, -9.0)
+		meter_star.rotation = ratio * TAU * 2.0
 
 
 func _toggle_camera() -> void:

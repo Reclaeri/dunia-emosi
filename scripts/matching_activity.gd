@@ -72,21 +72,16 @@ func _question_voice() -> String:
 	return ""
 
 
-func _success_text() -> String:
-	return "Hebat! Semua pasangan benar!"
-
-
 func _explain_text() -> String:
 	return "Kamu berhasil menyambungkan semua pasangan!"
 
 
 func _build_feedback_bar() -> void:
 	super()
-	feedback_label.text = "Tarik garis ke perasaan yang cocok!"
+	feedback_label.text = VT.of(_instruction_voice())
 
 
 func _build_content() -> void:
-	wrong_message = "Belum cocok, coba sambungkan lagi ya!"
 	_question_pill("Sambungkan gambar dengan perasaannya!")
 	_make_orders()
 	var backdrop := UI.panel(AREA.position, AREA.size, Color(1.0, 0.96, 0.88, 0.74), 46, Color.WHITE, 5)
@@ -373,7 +368,7 @@ func _connect_ok(row: int, target: int, cable: Cable) -> void:
 			_complete_level(AREA.get_center(), false))
 		return
 	var e: Dictionary = UI.EMOTIONS[emotion]
-	feedback_label.text = "Bagus! %s cocok!" % String(e["name"])
+	feedback_label.text = "%s!" % String(e["name"])   # sama dengan nama emosi yang diucapkan
 	feedback_label.add_theme_color_override("font_color", Color("#4C9A2A"))
 	AudioManager.play_voice(NAME_VOICES[emotion])
 

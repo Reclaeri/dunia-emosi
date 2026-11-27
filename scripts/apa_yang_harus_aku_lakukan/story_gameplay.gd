@@ -8,6 +8,7 @@ extends Control
 ##       -> Lanjut ke cerita berikutnya atau kembali ke daftar cerita.
 
 const UI = preload("res://scripts/ui_kit.gd")
+const VT = preload("res://scripts/voice_text.gd")
 const Data = preload("res://scripts/apa_yang_harus_aku_lakukan/story_data.gd")
 
 enum Phase { NARRATION, QUESTION, SOLVED }
@@ -35,10 +36,11 @@ var feedback_token := 0
 var selected := -1
 var busy := false
 var nav_busy := false
+var type_tween: Tween      # teks narasi/pertanyaan "diketik" selama suara berbunyi
 
 var problem_rect: TextureRect
 var solution_rect: TextureRect
-var star_icons: Array[TextureRect] = []
+var star_icons: Array = []
 
 var narration_panel: Panel
 var narration_label: Label
@@ -60,12 +62,45 @@ func _ready() -> void:
 	solution_rect = UI.background(self, Data.solution_image(level))
 	solution_rect.modulate.a = 0.0
 	stage = UI.stage(self)
+	UI.twinkle_field(stage, [UI.D_SPARKLE, UI.D_SPARK], 8, Rect2(40, 120, 1200, 320), Vector2(20, 34))
 	_build_header()
 	_build_narration()
 	_build_question_row()
 	_build_answers()
 	_build_solved_panel()
+	AudioManager.voice_started.connect(_on_voice_started)
 	_start_narration()
+
+
+func _exit_tree() -> void:
+	if AudioManager.voice_started.is_connected(_on_voice_started):
+		AudioManager.voice_started.disconnect(_on_voice_started)
+
+
+## Teks pujian mengikuti rekaman yang sedang diputar (mis. "Kamu mendapat bintang!").
+func _on_voice_started(key: String) -> void:
+	if phase != Phase.SOLVED:
+		return
+	var t := VT.of(key)
+	if t == "" or key.get_file().get_basename() == "vo_continue":
+		return
+	solved_label.text = t
+
+
+## Mengetik teks selama lama rekaman; tanpa rekaman teks langsung tampil utuh.
+func _type_for(label: Label, voice_path: String) -> void:
+	if type_tween != null and type_tween.is_valid():
+		type_tween.kill()
+	label.visible_ratio = 1.0
+	var seconds := AudioManager.voice_length(voice_path)
+	if seconds > 0.0:
+		type_tween = UI.type_text(label, seconds * 0.92)
+
+
+func _show_full(label: Label) -> void:
+	if type_tween != null and type_tween.is_valid():
+		type_tween.kill()
+	label.visible_ratio = 1.0
 
 
 # ------------------------------------------------------------------ pembantu waktu & suara
@@ -115,6 +150,9 @@ func _build_header() -> void:
 	badge.add_child(title)
 	var level_pill := UI.pill("Level %d" % (level + 1), Vector2(150, 54), Vector2(180, 34), UI.C_CREAM, 24)
 	badge.add_child(level_pill)
+	UI.fly_in(badge, Vector2(0, -130), 0.0, 0.7)
+	UI.breathe(badge, 0.02, 2.6, 0.9)
+	UI.pop_in(home, 0.1)
 
 	star_icons = UI.level_stars(stage, Data.ACTIVITY, Vector2(900, 22))
 
@@ -128,10 +166,12 @@ func _go_back() -> void:
 func _build_narration() -> void:
 	narration_panel = UI.panel(NARR_POS, NARR_SIZE, UI.C_CREAM, 44, UI.C_YELLOW, 4)
 	stage.add_child(narration_panel)
+	UI.fly_in(narration_panel, Vector2(0, 280), 0.3, 0.65)
 	var speaker := UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_YELLOW, 70.0)
 	speaker.position = Vector2(26, 65)
 	speaker.pressed.connect(_start_narration)
 	narration_panel.add_child(speaker)
+	UI.float_loop_delayed(speaker, 5.0, 1.3, 1.2)
 	narration_label = UI.label(String(Data.story(level)["narration"]), 32, UI.C_TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	narration_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	narration_label.position = Vector2(116, 12)
@@ -155,7 +195,9 @@ func _start_narration() -> void:
 	await _wait(0.45)
 	if my_flow != flow:
 		return
+	_type_for(narration_label, Data.voice(level, "intro"))
 	await _speak(Data.voice(level, "intro"), 4.0 + narration.length() * 0.06, my_flow)
+	_show_full(narration_label)
 	if my_flow != flow:
 		return
 	_show_question()
@@ -166,6 +208,7 @@ func _skip_narration() -> void:
 		return
 	flow += 1
 	AudioManager.stop_voice()
+	_show_full(narration_label)
 	_show_question()
 
 
@@ -268,6 +311,9 @@ func _show_question() -> void:
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(question_row, "modulate:a", 1.0, 0.35)
 	tw.tween_property(answers_row, "modulate:a", 1.0, 0.35)
+	for k in range(answer_cards.size()):
+		UI.pop_in(answer_cards[k], 0.12 * float(k))
+	_type_for(question_label, Data.voice(level, "question"))
 	_play(Data.voice(level, "question"))
 
 
@@ -283,6 +329,7 @@ func _on_card_pressed(i: int) -> void:
 		return
 	answer_cards[i].modulate = Color.WHITE
 	_set_selected(i)
+	UI.pulse_once(answer_cards[i], 1.05)
 	_play(Data.choice_voice(level, i))
 	if not confirm_button.visible:
 		confirm_button.visible = true
@@ -306,7 +353,8 @@ func _on_wrong() -> void:
 	card.modulate = Color(1, 1, 1, 0.55)
 	_set_selected(-1)
 	confirm_button.visible = false
-	question_label.text = Data.WRONG_TEXT
+	_show_full(question_label)
+	question_label.text = VT.of("vo_try_again")
 	question_label.add_theme_color_override("font_color", COLOR_WRONG)
 	feedback_token += 1
 	var token := feedback_token
@@ -329,10 +377,14 @@ func _on_correct() -> void:
 			answer_cards[k].modulate = Color(1, 1, 1, 0.45)
 	card.add_theme_stylebox_override("disabled", UI.box(Color("#DDF7BE"), 36, Color("#3FBF4F"), 10))
 	confirm_button.visible = false
-	question_label.text = Data.CORRECT_TEXT
+	_show_full(question_label)
+	question_label.text = VT.of("vo_correct")
 	question_label.add_theme_color_override("font_color", COLOR_GOOD)
 	AudioManager.play_sfx("correct")
 	UI.star_burst(stage, card.position + card.size * 0.5, 14)
+	UI.confetti_once(stage, 36)
+	UI.pulse_once(card, 1.08)
+	UI.praise_badge(stage, "Hebat!", Vector2(640, 300))
 	var first_time: bool = SaveManager.complete_level(Data.ACTIVITY, level)
 	UI.refresh_level_stars(star_icons, Data.ACTIVITY, level)
 	var praise: Array[String] = ["vo_correct"]
@@ -350,7 +402,7 @@ func _build_solved_panel() -> void:
 	solved_panel.visible = false
 	stage.add_child(solved_panel)
 
-	solved_label = UI.label(Data.CORRECT_TEXT, 30, COLOR_GOOD, HORIZONTAL_ALIGNMENT_LEFT)
+	solved_label = UI.label(VT.of("vo_correct"), 30, COLOR_GOOD, HORIZONTAL_ALIGNMENT_LEFT)
 	solved_label.position = Vector2(34, 18)
 	solved_label.size = Vector2(740, 48)
 	solved_panel.add_child(solved_label)

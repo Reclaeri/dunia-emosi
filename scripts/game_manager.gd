@@ -17,8 +17,10 @@ const SCENES := {
 	"ending": "res://scenes/ending.tscn",
 	# Aktivitas 4 - Apa yang Harus Aku Lakukan?
 	"story_gameplay": "res://scenes/apa_yang_harus_aku_lakukan/story_gameplay.tscn",
+	# Aktivitas 5 - Urutkan Ceritanya
+	"sequence_gameplay": "res://scenes/urutkan_cerita/sequence_gameplay.tscn",
 }
-const ACTIVITY_SCENES := ["expression_activity", "matching_activity", "situation_activity", "story_gameplay"]
+const ACTIVITY_SCENES := ["expression_activity", "matching_activity", "situation_activity", "story_gameplay", "sequence_gameplay"]
 
 var current_screen := "main_menu"
 var selected_emotion := 0

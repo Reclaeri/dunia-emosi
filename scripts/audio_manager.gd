@@ -3,6 +3,10 @@ extends Node
 ## Ducking otomatis: BGM dan SFX mengecil selama voice-over berbunyi.
 ## Audio gameplay sengaja dibatasi pada lima file yang disediakan project.
 
+## Dikirim setiap kali sebuah voice-over mulai diputar (key katalog atau path). Layar memakainya
+## untuk menampilkan teks yang sama dengan suara (lihat voice_text.gd).
+signal voice_started(voice_path: String)
+
 const EXTENSIONS := ["ogg", "mp3", "wav"]
 
 # --- Ducking: saat voice-over berbunyi, BGM dan SFX otomatis mengecil ---
@@ -287,6 +291,8 @@ func _voice_path(voice_path: String) -> String:
 
 ## Memutar satu voice-over dari key katalog atau path res://.
 func play_voice(voice_path: String) -> void:
+	_trace_voice(voice_path)
+	voice_started.emit(voice_path)
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return
@@ -295,8 +301,28 @@ func play_voice(voice_path: String) -> void:
 		_web_run("emAudio.voice(%s)" % JSON.stringify(_web_url(_voice_path(voice_path))))
 		return
 	voice_player.stop()
+	_make_one_shot(stream)
 	voice_player.stream = stream
 	voice_player.play()
+
+
+## Voice-over hanya diputar sekali; pastikan stream tidak diset berulang (loop).
+func _make_one_shot(stream: AudioStream) -> void:
+	if stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = false
+	elif stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = false
+	elif stream is AudioStreamWAV:
+		(stream as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
+
+
+## DEBUG sementara: mencatat setiap voice-over yang diputar beserta pemanggilnya (panel Output / konsol browser).
+func _trace_voice(voice_path: String) -> void:
+	var caller := ""
+	var stack := get_stack()
+	if stack.size() >= 3:
+		caller = "%s:%d %s" % [String(stack[2]["source"]).get_file(), int(stack[2]["line"]), String(stack[2]["function"])]
+	print("[VOICE] %.2fs %s <- %s" % [Time.get_ticks_msec() / 1000.0, voice_path.get_file(), caller])
 
 
 func stop_voice() -> void:
@@ -310,6 +336,15 @@ func stop_voice() -> void:
 ## True bila file suara untuk key/path ini ada. Dipakai untuk memilih suara cadangan.
 func has_voice(voice_path: String) -> bool:
 	return _find_stream(_voice_path(voice_path)) != null
+
+
+## Panjang rekaman dalam detik (0 bila file belum ada). Dipakai untuk menyamakan teks "mengetik"
+## dengan lama suara.
+func voice_length(voice_path: String) -> float:
+	var stream := _find_stream(_voice_path(voice_path))
+	if stream == null:
+		return 0.0
+	return stream.get_length()
 
 
 func is_voice_playing() -> bool:
@@ -347,8 +382,10 @@ func play_voice_and_wait(voice_path: String) -> void:
 
 
 func _play_voice_and_wait_internal(voice_path: String, request_generation: int) -> void:
+	_trace_voice(voice_path)
 	if request_generation != _voice_generation:
 		return
+	voice_started.emit(voice_path)
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return
@@ -358,6 +395,7 @@ func _play_voice_and_wait_internal(voice_path: String, request_generation: int) 
 			await get_tree().process_frame
 		return
 	voice_player.stop()
+	_make_one_shot(stream)
 	voice_player.stream = stream
 	voice_player.play()
 	await voice_player.finished

@@ -2,10 +2,10 @@ extends Node
 ## Menyimpan progres level, bintang, dan pengaturan suara ke user://.
 
 const SAVE_PATH := "user://emotion_match_progress.cfg"
-const ACTIVITIES := 4
+const ACTIVITIES := 5
 const LEVELS := 5
 
-## 20 slot (4 aktivitas x 5 level). 1 = level selesai (dan 1 bintang didapat).
+## 25 slot (5 aktivitas x 5 level). 1 = level selesai (dan 1 bintang didapat).
 var level_stars: Array = []
 var total_stars := 0
 var settings := {
