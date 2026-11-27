@@ -40,10 +40,33 @@ const TEXT := {
 	"vo_seq_last": "Terakhir",
 	"vo_seq_correct": "Yay, urutan ceritanya benar!",
 	"vo_seq_wrong": "Yuk, coba susun lagi. Mana yang terjadi lebih dulu?",
+	# Tirukan Ekspresi (teks layar; samakan dengan isi rekaman vo_mimic_* bila berbeda)
+	"vo_mimic_prompt": "Bisakah kamu membuat wajah seperti ini?",
+	"vo_mimic_praise": "Bagus sekali! Kamu pandai menirukan!",
+	"vo_mimic_done": "Hebat! Kamu sudah menirukan semua emosi!",
 	# Ending
 	"vo_all_complete": "Kamu sudah menyelesaikan semua aktivitas dan mengenal lima emosi!",
 	"vo_play_again": "Ayo, kita main lagi!",
 }
+
+
+## Teks pesan yang tidak punya rekaman (sengaja tanpa suara). Tetap dikelola di satu tempat ini.
+const MIMIC_TEXT := {
+	"ready": "Dekatkan wajahmu ke kamera ya!",
+	"no_camera": "Ayo tirukan! Kalau sudah, tekan Selesai.",
+	"loading": "Menyiapkan kamera... tunggu sebentar ya!",
+	"denied": "Kamera belum diizinkan. Kita main tanpa kamera ya!",
+	"error": "Kamera tidak bisa dipakai. Kita main tanpa kamera!",
+	"no_face": "Wajahmu belum terlihat. Dekatkan ke kamera ya!",
+	"try": "Ayo tirukan wajahnya! Coba lebih besar lagi!",
+	"almost": "Hampir! Sedikit lagi ya!",
+	"good": "Bagus! Tahan sebentar ya!",
+	"privacy": "Kamera hanya dipakai di sini. Tidak ada foto/video disimpan.",
+}
+
+
+static func mimic(key: String) -> String:
+	return String(MIMIC_TEXT.get(key, ""))
 
 
 ## Teks untuk key suara atau path (res://.../vo_xxx). Kosong bila tidak ada teks untuknya.

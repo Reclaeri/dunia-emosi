@@ -2,22 +2,20 @@ extends "res://scripts/activity_base.gd"
 ## Aktivitas 2 - Cocokkan Emosi: tarik garis dari gambar karakter ke nama emosinya
 ## (seperti permainan wiring), dengan tampilan ramah anak 3-6 tahun.
 ##
-## Level 1..5 = 2, 3, 4, 5, 5 pasangan. Posisi karakter dan jawaban diacak setiap level
-## dimainkan; mulai level 3 tidak ada pasangan yang sejajar, jadi garis harus menyilang.
+## Level 1..5 = 2, 3, 3, 4, 5 pasangan (maksimal 3 pasang sampai level 3). Emosi yang dipakai,
+## posisi karakter, dan posisi jawaban diacak setiap level dimainkan; mulai level 3 tidak ada
+## pasangan yang sejajar, jadi garis menyilang.
+## Dua cara menyambung: TARIK garis, atau KETUK gambar lalu KETUK wajahnya (atau sebaliknya).
 ## Tidak ada batas waktu dan tidak ada nyawa. Jawaban salah boleh dicoba lagi.
 ##
 ## Input: mouse DAN layar sentuh memakai jalur yang sama (_pointer_down / _pointer_move /
 ## _pointer_up). Seluruh koordinat dihitung di ruang "stage" 1280x720, sehingga garis tetap
 ## tepat ketika ukuran jendela/layar berubah.
 
-## Emosi yang dipakai tiap level (indeks UI.EMOTIONS). Jumlahnya = jumlah pasangan.
-const LEVEL_EMOTIONS := [
-	[0, 1],
-	[0, 1, 2],
-	[1, 2, 3, 4],
-	[0, 1, 2, 3, 4],
-	[0, 1, 2, 3, 4],
-]
+## Jumlah pasangan tiap level. Emosinya dipilih acak dari lima emosi (indeks UI.EMOTIONS).
+const LEVEL_PAIRS := [2, 3, 3, 4, 5]
+## Jarak (piksel) di bawah ini dianggap ketukan, bukan tarikan.
+const TAP_DISTANCE := 22.0
 ## Rekaman nama emosi (sudah ada di AudioManager), diputar saat sepasang berhasil tersambung.
 const NAME_VOICES := ["vo_happy_name", "vo_sad_name", "vo_angry_name", "vo_scared_name", "vo_surprised_name"]
 ## Warna garis per baris karakter, supaya tiap pasangan mudah dibedakan.
@@ -28,7 +26,7 @@ const AREA := Rect2(60, 176, 1160, 428)
 const AREA_PAD := 8.0
 const ROW_GAP := 6.0
 const MAX_ROW := 150.0
-const RIGHT_W := 300.0
+const RIGHT_W := 330.0
 const LINE_SPAN := 400.0
 const CONNECTOR := 54.0
 const CONNECTOR_OFFSET := 10.0
@@ -59,6 +57,9 @@ var drag_cable: Cable
 var hover_row := -1
 var demo_cable: Cable
 var demo_tween: Tween
+var drag_start := Vector2.ZERO
+var selected_left := -1    # baris kiri yang dipilih lewat ketukan (-1 = tidak ada)
+var selected_right := -1   # baris kanan yang dipilih lewat ketukan
 
 
 func _instruction_voice() -> String:
@@ -79,10 +80,11 @@ func _explain_text() -> String:
 func _build_feedback_bar() -> void:
 	super()
 	feedback_label.text = VT.of(_instruction_voice())
+	explain_label.text = "Tarik garis, atau ketuk gambar lalu ketuk wajahnya!"
 
 
 func _build_content() -> void:
-	_question_pill("Sambungkan gambar dengan perasaannya!")
+	_question_pill(VT.of("vo_match_emotion"))
 	_make_orders()
 	var backdrop := UI.panel(AREA.position, AREA.size, Color(1.0, 0.96, 0.88, 0.74), 46, Color.WHITE, 5)
 	stage.add_child(backdrop)
@@ -100,17 +102,20 @@ func _build_content() -> void:
 # ------------------------------------------------------------------ penyusunan level
 
 func _make_orders() -> void:
-	var ids: Array = LEVEL_EMOTIONS[level]
-	pairs = ids.size()
+	pairs = int(LEVEL_PAIRS[clampi(level, 0, LEVEL_PAIRS.size() - 1)])
+	var all: Array[int] = []
+	for i in range(UI.EMOTIONS.size()):
+		all.append(i)
+	all.shuffle()
 	left_order = []
-	for id in ids:
-		left_order.append(int(id))
-	left_order.shuffle()
+	for k in range(pairs):
+		left_order.append(all[k])
 	right_order = []
 	for id in left_order:
 		right_order.append(id)
 	right_order.shuffle()
-	if level >= 2:
+	if pairs >= 3:
+		# tidak ada pasangan yang sejajar: garis menyilang, jadi anak benar-benar mencocokkan
 		var guard := 0
 		while _has_aligned_pair() and guard < 60:
 			right_order.shuffle()
@@ -191,11 +196,16 @@ func _add_right_card(i: int, rect: Rect2) -> void:
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.set_meta("base_x", rect.position.x)
 	card.add_theme_stylebox_override("panel", UI.box(color, 34, color.darkened(0.3), 4, 9))
-	var font_size := 40 if rect.size.y >= 80.0 else 34
+	# wajah kecil menggantikan teks sebagai petunjuk utama; nama kecil tetap ada di sampingnya
+	var fd := minf(rect.size.y - 14.0, 78.0)
+	var face: Control = FaceIcon.make(emotion, fd)
+	face.position = Vector2(16.0, (rect.size.y - fd) * 0.5)
+	card.add_child(face)
 	var d := minf(rect.size.y - 20.0, 52.0)
-	var name_label := UI.label(String(e["name"]), font_size, UI.C_TEXT)
-	name_label.position = Vector2(0, 0)
-	name_label.size = Vector2(rect.size.x - d - 18.0, rect.size.y)
+	var name_x := 16.0 + fd + 8.0
+	var name_label := UI.label(String(e["name"]), 30, UI.C_TEXT)
+	name_label.position = Vector2(name_x, 0)
+	name_label.size = Vector2(rect.size.x - name_x - d - 18.0, rect.size.y)
 	card.add_child(name_label)
 	# speaker: dengar nama emosi ini
 	UI.emotion_speaker(card, emotion, Vector2(rect.size.x - d - 14.0, (rect.size.y - d) * 0.5), d)
@@ -270,17 +280,25 @@ func _pointer_down(pos: Vector2, index: int) -> void:
 	if dragging or solved or next_busy:
 		return
 	var row := _row_at(left_hit, pos)
-	if row < 0 or left_locked[row]:
-		return  # pasangan yang sudah terkunci tidak bisa dipilih ulang
-	dragging = true
-	drag_index = index
-	drag_row = row
-	_stop_demo()
-	drag_cable = Cable.new(LINE_COLORS[row])
-	cable_layer.add_child(drag_cable)
-	drag_cable.set_ends(left_center[row], pos)
-	UI.scale_to(left_cards[row], 1.08, 0.1)
-	get_viewport().set_input_as_handled()
+	if row >= 0 and not left_locked[row]:
+		# Mulai tarik garis. Bila ternyata hanya ketukan, dianggap "pilih gambar ini" (lihat _pointer_up).
+		dragging = true
+		drag_index = index
+		drag_row = row
+		drag_start = pos
+		_stop_demo()
+		drag_cable = Cable.new(LINE_COLORS[row])
+		cable_layer.add_child(drag_cable)
+		drag_cable.set_ends(left_center[row], pos)
+		UI.scale_to(left_cards[row], 1.08, 0.1)
+		get_viewport().set_input_as_handled()
+		return
+	# Ketuk kartu kanan: sambungkan ke gambar yang sudah dipilih, atau pilih kartu ini lebih dulu.
+	var target := _row_at(right_hit, pos)
+	if target >= 0 and not right_locked[target]:
+		_stop_demo()
+		_tap_right(target)
+		get_viewport().set_input_as_handled()
 
 
 func _pointer_move(pos: Vector2) -> void:
@@ -298,16 +316,91 @@ func _pointer_up(pos: Vector2) -> void:
 		return
 	var row := drag_row
 	var cable := drag_cable
+	var was_tap := pos.distance_to(drag_start) < TAP_DISTANCE
 	var target := _row_at(right_hit, pos)
 	_end_drag()
+	if was_tap:
+		_retract(cable)
+		_tap_left(row)
+		return
 	if target < 0 or right_locked[target] or left_locked[row]:
 		# Dilepas di tempat kosong / pada pasangan terkunci: garis kembali, tidak dihitung salah.
 		_retract(cable)
 		return
+	_clear_selection()
 	if left_order[row] == right_order[target]:
 		_connect_ok(row, target, cable)
 	else:
 		_connect_wrong(target, cable)
+
+
+## Ketukan pada gambar kiri: sambungkan ke wajah kanan yang sudah dipilih, atau pilih gambar ini.
+func _tap_left(row: int) -> void:
+	if left_locked[row]:
+		return
+	if selected_right >= 0:
+		var target := selected_right
+		_clear_selection()
+		_pair_by_tap(row, target)
+		return
+	if selected_left == row:
+		_clear_selection()
+		return
+	_clear_selection()
+	selected_left = row
+	UI.scale_to(left_cards[row], 1.1, 0.1)
+	_set_card_border(left_cards[row], Color.WHITE)
+
+
+func _tap_right(target: int) -> void:
+	if selected_left >= 0:
+		var row := selected_left
+		_clear_selection()
+		_pair_by_tap(row, target)
+		return
+	if selected_right == target:
+		_clear_selection()
+		return
+	_clear_selection()
+	selected_right = target
+	UI.scale_to(right_cards[target], 1.1, 0.1)
+	UI.scale_to(right_conns[target], 1.2, 0.1)
+
+
+func _clear_selection() -> void:
+	if selected_left >= 0:
+		if not left_locked[selected_left]:
+			UI.scale_to(left_cards[selected_left], 1.0, 0.1)
+			_set_card_border(left_cards[selected_left], LINE_COLORS[selected_left])
+		selected_left = -1
+	if selected_right >= 0:
+		if not right_locked[selected_right]:
+			UI.scale_to(right_cards[selected_right], 1.0, 0.1)
+			UI.scale_to(right_conns[selected_right], 1.0, 0.1)
+		selected_right = -1
+
+
+func _set_card_border(card: Panel, color: Color) -> void:
+	var radius := int(card.size.y * 0.24)
+	card.add_theme_stylebox_override("panel", UI.box(Color("#FFF0C9"), radius, color, 6))
+
+
+## Menyambung lewat dua ketukan: garis meluncur dari gambar ke wajah, hasilnya sama dengan menarik.
+func _pair_by_tap(row: int, target: int) -> void:
+	if left_locked[row] or right_locked[target]:
+		return
+	var cable := Cable.new(LINE_COLORS[row])
+	cable_layer.add_child(cable)
+	cable.set_ends(left_center[row], left_center[row])
+	UI.scale_to(left_cards[row], 1.0, 0.1)
+	var ok := left_order[row] == right_order[target]
+	var tw := cable.create_tween()
+	tw.tween_method(_move_cable_end.bind(cable), left_center[row], right_center[target], 0.22).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(func() -> void:
+		if ok:
+			_connect_ok(row, target, cable)
+		else:
+			_connect_wrong(target, cable))
 
 
 func _cancel_drag() -> void:

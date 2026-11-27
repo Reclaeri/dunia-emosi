@@ -33,7 +33,8 @@ var level := 0
 var phase: int = Phase.NARRATION
 var flow := 0              # naik setiap alur narasi/pertanyaan dimulai ulang -> membatalkan alur lama
 var feedback_token := 0
-var selected := -1
+var selected := -1         # posisi kartu (0..2) yang sedang dipilih
+var perm: Array[int] = []  # perm[posisi kartu] = nomor pilihan pada data cerita (diacak tiap level dimulai)
 var busy := false
 var nav_busy := false
 var type_tween: Tween      # teks narasi/pertanyaan "diketik" selama suara berbunyi
@@ -57,6 +58,9 @@ var next_button: Button
 
 func _ready() -> void:
 	level = clampi(GameManager.current_level, 0, Data.COUNT - 1)
+	# Posisi jawaban diacak supaya jawaban benar tidak selalu di kartu A.
+	perm = [0, 1, 2]
+	perm.shuffle()
 	# Ilustrasi menjadi latar penuh layar; ilustrasi penyelesaian menunggu di atasnya (transparan).
 	problem_rect = UI.background(self, Data.problem_image(level))
 	solution_rect = UI.background(self, Data.solution_image(level))
@@ -197,9 +201,10 @@ func _start_narration() -> void:
 		return
 	_type_for(narration_label, Data.voice(level, "intro"))
 	await _speak(Data.voice(level, "intro"), 4.0 + narration.length() * 0.06, my_flow)
-	_show_full(narration_label)
+	# Cek dulu: bila narasi sudah dilewati, jangan sentuh type_tween (sekarang milik animasi teks pertanyaan).
 	if my_flow != flow:
 		return
+	_show_full(narration_label)
 	_show_question()
 
 
@@ -247,7 +252,7 @@ func _build_answers() -> void:
 	stage.add_child(answers_row)
 	var choices: Array = Data.story(level)["choices"]
 	for i in range(3):
-		_build_answer_card(i, String(choices[i]))
+		_build_answer_card(i, String(choices[perm[i]]))
 
 
 func _style_card(b: Button, i: int, picked: bool) -> void:
@@ -282,18 +287,26 @@ func _build_answer_card(i: int, text: String) -> void:
 	b.pressed.connect(func() -> void:
 		_on_card_pressed(idx))
 	answers_row.add_child(b)
+	# Gambar pilihan (opsional): dipakai bila file-nya ada di assets/.../choices/
+	var image_path := Data.choice_image(level, perm[i])
+	var has_image := ResourceLoader.exists(image_path)
+	if has_image:
+		var pic := UI.picture(UI.tex(image_path), Vector2(96, 96), false)
+		pic.position = Vector2(ANS_SIZE.x - 96.0 - 12.0, 14.0)
+		b.add_child(pic)
 
 	var letter := UI.pill(String(Data.CHOICE_LETTERS[i]), Vector2(16, 16), Vector2(54, 54), color, 32)
 	b.add_child(letter)
 	var speaker := UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_YELLOW, 58.0)
 	speaker.position = Vector2(14, ANS_SIZE.y - 14.0 - 58.0)
 	speaker.pressed.connect(func() -> void:
-		_play(Data.choice_voice(level, idx)))
+		_play(Data.choice_voice(level, perm[idx])))
 	b.add_child(speaker)
 	var label := UI.label(text, 26, UI.C_TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.position = Vector2(84, 10)
-	label.size = Vector2(ANS_SIZE.x - 84.0 - 14.0, ANS_SIZE.y - 20.0)
+	var text_w := ANS_SIZE.x - 84.0 - 14.0 - (108.0 if has_image else 0.0)
+	label.size = Vector2(text_w, ANS_SIZE.y - 20.0)
 	b.add_child(label)
 	answer_cards.append(b)
 
@@ -330,7 +343,7 @@ func _on_card_pressed(i: int) -> void:
 	answer_cards[i].modulate = Color.WHITE
 	_set_selected(i)
 	UI.pulse_once(answer_cards[i], 1.05)
-	_play(Data.choice_voice(level, i))
+	_play(Data.choice_voice(level, perm[i]))
 	if not confirm_button.visible:
 		confirm_button.visible = true
 		UI.pop_in(confirm_button)
@@ -339,7 +352,7 @@ func _on_card_pressed(i: int) -> void:
 func _on_confirm() -> void:
 	if phase != Phase.QUESTION or busy or selected < 0:
 		return
-	if selected == Data.correct_index(level):
+	if perm[selected] == Data.correct_index(level):
 		_on_correct()
 	else:
 		_on_wrong()
@@ -385,12 +398,9 @@ func _on_correct() -> void:
 	UI.confetti_once(stage, 36)
 	UI.pulse_once(card, 1.08)
 	UI.praise_badge(stage, "Hebat!", Vector2(640, 300))
-	var first_time: bool = SaveManager.complete_level(Data.ACTIVITY, level)
+	SaveManager.complete_level(Data.ACTIVITY, level)
 	UI.refresh_level_stars(star_icons, Data.ACTIVITY, level)
-	var praise: Array[String] = ["vo_correct"]
-	if first_time:
-		praise.append("vo_star_reward")
-	AudioManager.play_voice_sequence(praise, 0.2)
+	AudioManager.play_voice("vo_correct")   # pujian singkat; bintang tampil lewat animasi
 	await _wait(1.3)
 	_show_solution()
 
@@ -441,11 +451,8 @@ func _on_next() -> void:
 	nav_busy = true
 	next_button.disabled = true
 	flow += 1
-	var my_flow := flow
-	await _speak("vo_continue", 0.3, my_flow)
+	AudioManager.stop_voice()   # langsung pindah, tanpa menunggu suara "Ayo, kita lanjut!"
 	if level < Data.COUNT - 1:
 		GameManager.start_level(Data.ACTIVITY, level + 1)
-	elif SaveManager.all_completed():
-		GameManager.go("ending")
 	else:
-		GameManager.go("independent_learning")
+		GameManager.go("ending")   # ending khusus menu ini (GameManager.current_activity)

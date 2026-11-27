@@ -1,7 +1,8 @@
 extends Control
 ## Halaman Belajar Mandiri - "Peta Bintang": lima dunia ajaib berbentuk bola cahaya yang
-## melayang di sepanjang jalan bintang. Menekan bola langsung memulai level berikutnya yang
-## belum selesai; lima permata kecil di bawahnya adalah level 1-5.
+## melayang di sepanjang jalan bintang. Semua dunia selalu terbuka. Satu tombol "Main" besar
+## memulai level berikutnya yang belum selesai; menekan bola membuka dunia pilihan anak;
+## lima permata kecil di bawahnya adalah level 1-5.
 
 const UI = preload("res://scripts/ui_kit.gd")
 const LockIcon = preload("res://scripts/lock_icon.gd")
@@ -39,15 +40,16 @@ func _ready() -> void:
 	var sh := Shader.new()
 	sh.code = CIRCLE_SHADER
 	circle_material.shader = sh
-	AudioManager.play_voice("vo_start_game")
+	AudioManager.play_voice_once("vo_start_game")   # sapaan hanya sekali per sesi, tidak diulang tiap halaman dibuka
 	_build_sky()
 	UI.header(stage, "Belajar Mandiri", _go_menu)
 	UI.star_counter(stage, Vector2(1100, 26))
-	stage.add_child(UI.pill("Ikuti jalan bintang dan kumpulkan semua bintangnya!", Vector2(250, 104), Vector2(780, 50), UI.C_CREAM, 26))
+	stage.add_child(UI.pill("Tekan Main, lalu kumpulkan semua bintangnya!", Vector2(250, 104), Vector2(780, 50), UI.C_CREAM, 26))
 	focus_activity = _next_activity()
 	_build_trail()
 	for a in range(COLS):
 		_build_world(a)
+	_build_play_button()
 	_build_reset_button()
 
 
@@ -237,22 +239,6 @@ func _build_world(a: int) -> void:
 	elif is_focus:
 		group.add_child(UI.pill("Ayo main!", Vector2(50, -26), Vector2(150, 36), UI.C_GREEN, 22, Color.WHITE))
 
-	# Terkunci: selubung bulat + gembok
-	if not unlocked:
-		var veil := UI.panel(Vector2(0, 0), Vector2(ORB, ORB), Color(0.93, 0.9, 0.95, 0.78), radius, Color(0, 0, 0, 0), 0, false)
-		veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		orb.add_child(veil)
-		var lock := LockIcon.new()
-		lock.size = Vector2(64, 64)
-		lock.position = Vector2((ORB - 64.0) * 0.5, 30)
-		lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		veil.add_child(lock)
-		var msg := UI.label("Selesaikan dunia %d dulu ya!" % a, 18, UI.C_TEXT)
-		msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		msg.position = Vector2(18, 100)
-		msg.size = Vector2(ORB - 36.0, 56)
-		veil.add_child(msg)
-
 	# Papan nama
 	var name_panel := UI.panel(Vector2(9, 210), Vector2(232, 60), UI.C_CREAM, 26, color, 4)
 	group.add_child(name_panel)
@@ -297,12 +283,40 @@ func _add_gem(group: Control, a: int, l: int, color: Color) -> void:
 	group.add_child(b)
 
 
+# ------------------------------------------------------------------ tombol Main
+
+## Satu tombol besar: langsung ke level berikutnya yang belum selesai.
+func _build_play_button() -> void:
+	var b := UI.button("Main", UI.C_GREEN, Vector2(250, 88), UI.icon(UI.I_PLAY), 46, Color.WHITE)
+	b.name = "ButtonPlay"
+	b.position = Vector2(515, 624)
+	b.pressed.connect(_on_play)
+	stage.add_child(b)
+	UI.pop_in(b, 0.5)
+	UI.float_loop_delayed(b, 5.0, 1.2, 0.8)
+
+
+func _on_play() -> void:
+	if focus_activity < 0:
+		# Semua dunia sudah selesai: ulangi dari dunia pertama.
+		GameManager.start_level(0, 0)
+		return
+	GameManager.start_level(focus_activity, _first_open_level(focus_activity))
+
+
 # ------------------------------------------------------------------ Reset progres
+## Reset dipakai orang tua, bukan anak: tombolnya kecil dan memudar, dan konfirmasinya harus
+## DITAHAN selama HOLD_SECONDS, jadi sentuhan sekilas tidak bisa menghapus progres.
+
+const HOLD_SECONDS := 2.0
+var hold_tween: Tween
+
 
 func _build_reset_button() -> void:
-	var b := UI.button("Reset", UI.C_PINK, Vector2(150, 50), UI.icon(UI.I_REFRESH), 24, Color.WHITE)
+	var b := UI.button("Reset", Color("#C9B6D9"), Vector2(130, 44), null, 20, Color.WHITE)
 	b.name = "ButtonReset"
-	b.position = Vector2(1100, 102)
+	b.position = Vector2(1120, 104)
+	b.modulate.a = 0.7
 	b.pressed.connect(_open_reset_dialog)
 	stage.add_child(b)
 
@@ -320,29 +334,55 @@ func _open_reset_dialog() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	reset_layer.add_child(dim)
 	var s := UI.stage(reset_layer)
-	var card := UI.panel(Vector2(340, 190), Vector2(600, 340), UI.C_CREAM, 44, UI.C_PINK, 6)
+	var card := UI.panel(Vector2(340, 170), Vector2(600, 380), UI.C_CREAM, 44, UI.C_PINK, 6)
 	s.add_child(card)
 	var title := UI.label("Ulangi dari awal?", 48, UI.C_TEXT)
-	title.position = Vector2(0, 36)
+	title.position = Vector2(0, 30)
 	title.size = Vector2(600, 70)
 	card.add_child(title)
-	var sub := UI.label("Semua level dan bintang di Belajar Mandiri akan kembali ke 0.", 28, UI.C_TEXT)
+	var sub := UI.label("Untuk orang tua: semua level dan bintang akan kembali ke 0. Tahan tombol merah selama 2 detik untuk mengulang.", 24, UI.C_TEXT)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.position = Vector2(40, 120)
-	sub.size = Vector2(520, 90)
+	sub.position = Vector2(40, 104)
+	sub.size = Vector2(520, 110)
 	card.add_child(sub)
 	var stay := UI.button("Tidak", UI.C_GREEN, Vector2(240, 84), null, 38, Color.WHITE)
-	stay.position = Vector2(50, 222)
+	stay.position = Vector2(50, 262)
 	stay.pressed.connect(_close_reset_dialog)
 	card.add_child(stay)
-	var ok := UI.button("Ya, Reset", Color("#F25C54"), Vector2(240, 84), null, 38, Color.WHITE)
-	ok.position = Vector2(310, 222)
-	ok.pressed.connect(_confirm_reset)
+	# tombol tahan-untuk-reset dengan isi yang terisi pelan-pelan
+	var ok := UI.button("Tahan: Reset", Color("#F25C54"), Vector2(240, 84), null, 30, Color.WHITE)
+	ok.position = Vector2(310, 262)
+	var fill := ColorRect.new()
+	fill.color = Color(1, 1, 1, 0.38)
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.position = Vector2(0, 0)
+	fill.size = Vector2(0, 84)
+	ok.add_child(fill)
+	ok.button_down.connect(func() -> void:
+		_start_hold(fill))
+	ok.button_up.connect(func() -> void:
+		_cancel_hold(fill))
 	card.add_child(ok)
 	UI.pop_in(card, 0.0)
 
 
+func _start_hold(fill: ColorRect) -> void:
+	_cancel_hold(fill)
+	hold_tween = create_tween()
+	hold_tween.tween_property(fill, "size:x", 240.0, HOLD_SECONDS)
+	hold_tween.tween_callback(_confirm_reset)
+
+
+func _cancel_hold(fill: ColorRect) -> void:
+	if hold_tween != null and hold_tween.is_valid():
+		hold_tween.kill()
+	if is_instance_valid(fill):
+		fill.size.x = 0.0
+
+
 func _close_reset_dialog() -> void:
+	if hold_tween != null and hold_tween.is_valid():
+		hold_tween.kill()
 	if reset_layer != null:
 		reset_layer.queue_free()
 		reset_layer = null
@@ -350,5 +390,6 @@ func _close_reset_dialog() -> void:
 
 func _confirm_reset() -> void:
 	SaveManager.reset_progress()
+	GameManager.reshuffle()
 	_close_reset_dialog()
 	GameManager.go("independent_learning")

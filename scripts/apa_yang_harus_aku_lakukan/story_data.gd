@@ -125,3 +125,11 @@ static func voice(level: int, part: String) -> String:
 
 static func choice_voice(level: int, choice: int) -> String:
 	return voice(level, String(["a", "b", "c"][clampi(choice, 0, 2)]))
+
+
+## Gambar pilihan (opsional). Bila file ada, kartu pilihan menampilkan gambar di samping kalimat.
+## Nama file: assets/apa_yang_harus_aku_lakukan/choices/story_01_a.png ... story_05_c.png
+## (a/b/c = urutan di daftar "choices" pada STORIES, BUKAN posisi tampil karena posisi diacak).
+static func choice_image(level: int, choice: int) -> String:
+	var n := clampi(level, 0, COUNT - 1) + 1
+	return "%s/choices/story_%02d_%s.png" % [ROOT, n, String(["a", "b", "c"][clampi(choice, 0, 2)])]

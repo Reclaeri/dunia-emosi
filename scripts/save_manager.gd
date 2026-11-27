@@ -68,23 +68,16 @@ func done_count(activity: int) -> int:
 	return count
 
 
+## Semua dunia selalu terbuka: anak yang macet di satu dunia tetap bisa mencoba dunia lain.
+## Urutan level di dalam satu dunia tetap berurutan (lihat is_level_unlocked).
 func is_activity_unlocked(activity: int) -> bool:
-	if activity <= 0:
-		return true
-	return done_count(activity - 1) >= LEVELS
+	return activity >= 0 and activity < ACTIVITIES
 
 
 func is_level_unlocked(activity: int, level: int) -> bool:
 	if not is_activity_unlocked(activity):
 		return false
 	return level <= 0 or is_level_done(activity, level - 1)
-
-
-func all_completed() -> bool:
-	for activity in range(ACTIVITIES):
-		if done_count(activity) < LEVELS:
-			return false
-	return true
 
 
 ## Mengembalikan true bila level baru pertama kali diselesaikan (bintang bertambah).

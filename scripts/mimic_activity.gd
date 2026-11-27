@@ -1,27 +1,34 @@
 extends Control
 ## Aktivitas bonus - Tirukan Ekspresi.
 ## Karakter menampilkan satu ekspresi, game bertanya "Bisakah kamu membuat wajah seperti ini?".
-## Dengan kamera: bar hijau = timer 5 detik. Bar bertambah selama wajah terdeteksi dan berkurang
-## bila wajah tidak terdeteksi; saat penuh game langsung lanjut ke ekspresi berikutnya.
+## Dengan kamera: bar hijau terisi HANYA saat ekspresi wajah anak mirip dengan emosinya
+## (WebCamera.emotion_score >= MATCH_GOOD). Wajah datar tidak mengisi bar. Bar berkurang bila
+## wajah tidak mirip; saat penuh game lanjut ke ekspresi berikutnya.
 ## Tanpa kamera (mati / tidak diizinkan): anak menekan tombol Selesai / Lanjut.
 ## Tidak ada jawaban salah, tidak ada bintang, dan tidak memengaruhi progres level.
 
 const UI = preload("res://scripts/ui_kit.gd")
 const WebCamera = preload("res://scripts/web_camera.gd")
+const VT = preload("res://scripts/voice_text.gd")
+const FaceIcon = preload("res://scripts/face_icon.gd")
 
 const CAM_RECT := Rect2(680, 180, 560, 370)    # pratinjau kamera (koordinat panggung), besar
-const HOLD_NEEDED := 5.0                        # detik wajah harus terus terdeteksi = bar hijau penuh
+const HOLD_NEEDED := 2.5                        # detik ekspresi harus mirip = bar hijau penuh
+const MATCH_GOOD := 0.6                         # skor ekspresi (0-1) yang dianggap sudah mirip
+const MATCH_NEAR := 0.3                         # skor yang dianggap "hampir"
+const DECAY_FACTOR := 1.5                       # bar berkurang lebih cepat daripada bertambah
 const AUTO_MIN := 1.6                           # jeda minimal sebelum pindah ke ekspresi berikutnya
 const AUTO_MAX := 5.0                           # batas tunggu bila suara apresiasi lama
 const POLL := 0.1                               # jeda baca skor kamera (detik)
 
 const VOICE_NAMES := UI.EMOTION_NAME_VOICES
+## Petunjuk pendek (contoh utamanya animasi wajah + suara, bukan kalimat panjang).
 const TIPS := [
-	"Angkat kedua sudut bibirmu dan tersenyum lebar!",
-	"Turunkan sudut bibirmu dan buat wajah murung.",
-	"Kerutkan dahimu dan rapatkan bibirmu.",
-	"Buka matamu lebar-lebar dan buat wajah cemas.",
-	"Buka mata dan mulutmu lebar-lebar, seperti \"Wah!\"",
+	"Tersenyum lebar!",
+	"Wajah murung...",
+	"Dahi berkerut!",
+	"Mata lebar-lebar!",
+	"Mulut bulat: Wah!",
 ]
 
 var stage: Control
@@ -52,6 +59,10 @@ var face_now := false     # wajah terdeteksi pada pembacaan kamera terakhir
 var cam_ready := false    # kamera sudah siap dan memberi data
 var hold := 0.0
 var poll_timer := 0.0
+var match_score := 0.0    # kemiripan ekspresi dengan emosi saat ini (0-1), dari WebCamera.emotion_score
+var last_hint := ""
+var example_face: Control
+var example_tween: Tween
 
 
 func _ready() -> void:
@@ -61,7 +72,7 @@ func _ready() -> void:
 	UI.rise_particles(stage, [UI.D_STAR_S, UI.D_HEART_S, UI.D_SPARK], 7, Rect2(0, 150, 1280, 600), Vector2(22, 38), Vector2(8.0, 14.0))
 	UI.header(stage, "Tirukan Ekspresi", _go_home, UI.I_HOME, UI.C_PURPLE)
 	_build_progress()
-	var prompt := UI.pill("Bisakah kamu membuat wajah seperti ini?", Vector2(50, 104), Vector2(1180, 64), UI.C_CREAM, 30)
+	var prompt := UI.pill(VT.of("vo_mimic_prompt"), Vector2(50, 104), Vector2(1180, 64), UI.C_CREAM, 30)
 	stage.add_child(prompt)
 	UI.breathe(prompt, 0.012, 2.6)
 	_build_bar()
@@ -122,6 +133,8 @@ func _show_emotion(i: int) -> void:
 	finished_current = false
 	busy = false
 	hold = 0.0
+	match_score = 0.0
+	last_hint = ""
 	face_seen = false
 	auto_timer = -1.0
 	if content != null:
@@ -133,7 +146,7 @@ func _show_emotion(i: int) -> void:
 	var e: Dictionary = UI.EMOTIONS[i]
 	_update_progress()
 	_set_action("Selesai", UI.C_GREEN)
-	feedback_label.text = "Dekatkan wajahmu ke kamera ya!" if cam_on else "Ayo tirukan! Kalau sudah, tekan Selesai."
+	feedback_label.text = VT.mimic("ready") if cam_on else VT.mimic("no_camera")
 	feedback_label.add_theme_color_override("font_color", UI.C_TEXT)
 	explain_label.text = ""
 	# bingkai karakter
@@ -161,6 +174,17 @@ func _show_emotion(i: int) -> void:
 	speaker = UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 88.0)
 	speaker.pressed.connect(_play_intro)
 	content.add_child(speaker)
+	# contoh animasi: wajah kecil berganti dari datar ke ekspresi, berulang
+	example_face = FaceIcon.make(i, 140.0)
+	example_face.amount = 0.0
+	content.add_child(example_face)
+	if example_tween != null and example_tween.is_valid():
+		example_tween.kill()
+	example_tween = example_face.create_tween().set_loops()
+	example_tween.tween_property(example_face, "amount", 1.0, 0.7).set_trans(Tween.TRANS_SINE)
+	example_tween.tween_interval(1.1)
+	example_tween.tween_property(example_face, "amount", 0.0, 0.5).set_trans(Tween.TRANS_SINE)
+	example_tween.tween_interval(0.5)
 	_apply_cam_layout()
 	_refresh_action()
 	_update_meter()
@@ -221,9 +245,9 @@ func _on_finished(auto: bool = false) -> void:
 	finished_current = true
 	var last := index >= UI.EMOTIONS.size() - 1
 	var e: Dictionary = UI.EMOTIONS[index]
-	feedback_label.text = "Hebat! Kamu berhasil menirukan!" if auto else "Bagus sekali! Kamu pandai menirukan!"
+	feedback_label.text = VT.of("vo_mimic_done" if last else "vo_mimic_praise")
 	feedback_label.add_theme_color_override("font_color", Color("#4C9A2A"))
-	explain_label.text = "Kamu sudah bisa membuat wajah %s!" % String(e["name"]).to_lower()
+	explain_label.text = "Kamu sudah bisa membuat wajah %s!" % String(e["name"]).to_lower()   # info tambahan, tanpa suara
 	AudioManager.play_sfx("correct")
 	var voices: Array[String] = ["vo_mimic_done" if last else "vo_mimic_praise"]
 	AudioManager.play_voice_sequence(voices, 0.2)
@@ -308,6 +332,10 @@ func _apply_cam_layout() -> void:
 		tip_label.size = Vector2(270, 200)
 		tip_label.add_theme_font_size_override("font_size", 28)
 		speaker.position = Vector2(400, 396)
+		if is_instance_valid(example_face):
+			example_face.position = Vector2(520, 392)
+			example_face.size = Vector2(110, 110)
+			example_face.custom_minimum_size = Vector2(110, 110)
 		if cam_button != null:
 			cam_button.position = Vector2(390, 500)
 	else:
@@ -319,10 +347,14 @@ func _apply_cam_layout() -> void:
 		title_label.size = Vector2(580, 120)
 		title_label.add_theme_font_size_override("font_size", 96)
 		title_label.add_theme_constant_override("outline_size", 14)
-		tip_label.position = Vector2(660, 320)
-		tip_label.size = Vector2(560, 140)
+		tip_label.position = Vector2(660, 330)
+		tip_label.size = Vector2(400, 120)
 		tip_label.add_theme_font_size_override("font_size", 32)
 		speaker.position = Vector2(896, 478)
+		if is_instance_valid(example_face):
+			example_face.position = Vector2(1080, 300)
+			example_face.size = Vector2(140, 140)
+			example_face.custom_minimum_size = Vector2(140, 140)
 		if cam_button != null:
 			cam_button.position = Vector2(660, 486)
 
@@ -358,7 +390,7 @@ func _toggle_camera() -> void:
 	_apply_cam_layout()
 	_refresh_action()
 	_update_meter()
-	explain_label.text = "Kamera hanya dipakai di sini. Tidak ada foto/video disimpan."
+	explain_label.text = VT.mimic("privacy")
 
 
 func _stop_camera() -> void:
@@ -372,7 +404,7 @@ func _stop_camera() -> void:
 	_refresh_action()
 	_update_meter()
 	if not finished_current:
-		feedback_label.text = "Ayo tirukan! Kalau sudah, tekan Selesai."
+		feedback_label.text = VT.mimic("no_camera")
 		explain_label.text = ""
 
 
@@ -397,11 +429,11 @@ func _process(delta: float) -> void:
 		_poll_camera()
 	if not cam_ready or finished_current:
 		return
-	# Timer: bertambah selama wajah terdeteksi, berkurang bila tidak.
-	if face_now:
+	# Bar hanya bertambah bila EKSPRESI mirip (bukan sekadar ada wajah); wajah datar tidak cukup.
+	if face_now and match_score >= MATCH_GOOD:
 		hold = minf(hold + delta, HOLD_NEEDED)
 	else:
-		hold = maxf(hold - delta, 0.0)
+		hold = maxf(hold - delta * DECAY_FACTOR, 0.0)
 	_update_meter()
 	if hold >= HOLD_NEEDED:
 		_on_finished(true)
@@ -414,13 +446,13 @@ func _poll_camera() -> void:
 	match String(data.get("state", "off")):
 		"loading":
 			if not finished_current:
-				feedback_label.text = "Menyiapkan kamera... tunggu sebentar ya!"
+				_set_hint("loading")
 			return
 		"denied":
-			_camera_failed("Kamera belum diizinkan. Kita main tanpa kamera ya!")
+			_camera_failed(VT.mimic("denied"))
 			return
 		"error":
-			_camera_failed("Kamera tidak bisa dipakai. Kita main tanpa kamera!")
+			_camera_failed(VT.mimic("error"))
 			return
 		"ready":
 			cam_ready = true
@@ -429,9 +461,26 @@ func _poll_camera() -> void:
 	if finished_current:
 		return
 	face_now = bool(data.get("face", false))
-	if face_now and not face_seen:
-		face_seen = true
-		feedback_label.text = "Wajahmu terlihat! Tahan sampai bar hijau penuh ya!"
-	elif not face_now and (face_seen or feedback_label.text.begins_with("Menyiapkan")):
+	if not face_now:
+		match_score = 0.0
 		face_seen = false
-		feedback_label.text = "Wajahmu belum terlihat. Dekatkan ke kamera ya!"
+		_set_hint("no_face")
+		return
+	face_seen = true
+	var scores: Variant = data.get("s", {})
+	match_score = WebCamera.emotion_score(index, scores) if scores is Dictionary else 0.0
+	if match_score >= MATCH_GOOD:
+		_set_hint("good")
+	elif match_score >= MATCH_NEAR:
+		_set_hint("almost")
+	else:
+		_set_hint("try")
+
+
+## Mengganti teks petunjuk hanya bila berubah (hemat pembaruan layar).
+func _set_hint(key: String) -> void:
+	if key == last_hint:
+		return
+	last_hint = key
+	feedback_label.text = VT.mimic(key)
+	feedback_label.add_theme_color_override("font_color", Color("#4C9A2A") if key == "good" else UI.C_TEXT)

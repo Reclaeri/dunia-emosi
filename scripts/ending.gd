@@ -1,17 +1,28 @@
 extends Control
-## Halaman keberhasilan setelah seluruh aktivitas selesai.
+## Halaman ending untuk SATU menu Belajar Mandiri, tampil setelah level terakhir menu itu selesai
+## (menu yang dimaksud = GameManager.current_activity). Tidak lagi butuh 25 bintang.
 ## Balon naik, hati/bintang melayang di belakang karakter yang melompat girang, pita "Hebat!" jatuh
 ## memantul, teks "diketik" selama rekaman berbunyi, jumlah bintang menghitung naik, dan confetti.
 
 const UI = preload("res://scripts/ui_kit.gd")
-const VT = preload("res://scripts/voice_text.gd")
 
+## Pesan ending tiap menu (teks saja; rekaman yang diputar tetap "Kamu mendapat bintang!").
+const MESSAGES := [
+	"Kamu sudah menyelesaikan Tebak Emosi. Kamu pandai mengenali ekspresi wajah!",
+	"Kamu sudah menyelesaikan Cocokkan Emosi. Kamu pandai mencocokkan gambar dengan perasaannya!",
+	"Kamu sudah menyelesaikan Kenali Situasi. Kamu pandai menebak perasaan dari situasinya!",
+	"Kamu sudah menyelesaikan Apa yang Harus Aku Lakukan? Kamu tahu tindakan yang baik!",
+	"Kamu sudah menyelesaikan Urutkan Ceritanya. Kamu pandai menyusun cerita dengan urutan yang benar!",
+]
+
+var activity := 0
 var _restarting := false
 var msg: Label
 var type_tween: Tween
 
 
 func _ready() -> void:
+	activity = clampi(GameManager.current_activity, 0, SaveManager.ACTIVITIES - 1)
 	UI.background(self, UI.BG_END)
 	var stage := UI.stage(self)
 	# balon naik pelan di seluruh layar
@@ -43,32 +54,17 @@ func _ready() -> void:
 	_build_total(stage)
 	_build_buttons(stage)
 	UI.confetti(stage, 70)
-	AudioManager.voice_started.connect(_on_voice_started)
-	AudioManager.play_voice("vo_all_complete")   # teks muncul lewat sinyal voice_started
+	AudioManager.play_voice("vo_star_reward")   # "Kamu mendapat bintang!"
+	_type_message()
 
 
-func _exit_tree() -> void:
-	if AudioManager.voice_started.is_connected(_on_voice_started):
-		AudioManager.voice_started.disconnect(_on_voice_started)
-
-
-## Teks di bawah pita selalu sama dengan rekaman yang sedang berbunyi.
-func _on_voice_started(key: String) -> void:
-	var k := key.get_file().get_basename()
-	if k == "vo_all_complete" or k == "vo_play_again":
-		_say(k)
-
-
-func _say(key: String) -> void:
-	if msg == null:
-		return
-	msg.text = VT.of(key)
-	if type_tween != null and type_tween.is_valid():
-		type_tween.kill()
+func _type_message() -> void:
+	msg.text = String(MESSAGES[activity])
 	msg.visible_ratio = 1.0
-	var seconds := AudioManager.voice_length(key)
-	if seconds > 0.0:
-		type_tween = UI.type_text(msg, seconds * 0.92)
+	var seconds := AudioManager.voice_length("vo_star_reward")
+	if seconds <= 0.0:
+		seconds = 2.5
+	type_tween = UI.type_text(msg, seconds)
 
 
 func _build_ribbon(stage: Control) -> void:
@@ -93,7 +89,7 @@ func _build_ribbon(stage: Control) -> void:
 
 
 func _build_message(stage: Control) -> void:
-	msg = UI.label("", 36, UI.C_TEXT)
+	msg = UI.label("", 32, UI.C_TEXT)
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.position = Vector2(590, 300)
 	msg.size = Vector2(560, 150)
@@ -116,30 +112,30 @@ func _build_total(stage: Control) -> void:
 	total_star.custom_minimum_size = Vector2(48, 48)
 	total_star.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	total_row.add_child(total_star)
-	var total := UI.label("Bintang: 0", 34, UI.C_TEXT)
+	var total := UI.label("Bintang: 0 dari %d" % SaveManager.LEVELS, 34, UI.C_TEXT)
 	total.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	total_row.add_child(total)
-	var target: int = SaveManager.total_stars
+	var target: int = SaveManager.done_count(activity)
 	var counter := create_tween()
 	counter.tween_interval(1.0)
 	var count_step := func(v: float) -> void:
-		total.text = "Bintang: %d" % int(round(v))
+		total.text = "Bintang: %d dari %d" % [int(round(v)), SaveManager.LEVELS]
 	counter.tween_method(count_step, 0.0, float(target), 1.2)
 	UI.fly_in(total_row, Vector2(0, 60), 0.9, 0.5)
 
 
 func _build_buttons(stage: Control) -> void:
-	var again := UI.button("Main Lagi", UI.C_GREEN, Vector2(260, 80), UI.icon(UI.I_REFRESH), 34, Color.WHITE)
+	var again := UI.button("Main Lagi", UI.C_GREEN, Vector2(240, 80), UI.icon(UI.I_REFRESH), 34, Color.WHITE)
 	again.position = Vector2(560, 550)
 	again.pressed.connect(func() -> void:
 		_go_play_again())
 	stage.add_child(again)
 	UI.pop_in(again, 1.3)
 	UI.float_loop_delayed(again, 5.0, 1.3, 2.0)
-	var home := UI.button("Menu Utama", UI.C_BLUE, Vector2(300, 80), UI.icon(UI.I_HOME), 34, Color.WHITE)
-	home.position = Vector2(860, 550)
+	var home := UI.button("Belajar Mandiri", UI.C_BLUE, Vector2(340, 80), UI.icon(UI.I_HOME), 30, Color.WHITE)
+	home.position = Vector2(820, 550)
 	home.pressed.connect(func() -> void:
-		GameManager.go("main_menu"))
+		GameManager.go("independent_learning"))
 	stage.add_child(home)
 	UI.pop_in(home, 1.45)
 	UI.float_loop_delayed(home, 5.0, 1.5, 2.2)
@@ -149,7 +145,8 @@ func _go_play_again() -> void:
 	if _restarting:
 		return
 	_restarting = true
-	# progres (level & bintang) direset dari awal; pengaturan suara tetap
-	SaveManager.reset_progress()
+	# hanya menu ini yang diulang dari level 1; menu lain dan pengaturan suara tidak berubah
+	SaveManager.reset_activity(activity)
+	GameManager.reshuffle_activity(activity)
 	await AudioManager.play_voice_and_wait("vo_play_again")
-	GameManager.go("independent_learning")
+	GameManager.start_level(activity, 0)

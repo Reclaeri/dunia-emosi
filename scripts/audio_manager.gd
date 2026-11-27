@@ -9,6 +9,18 @@ signal voice_started(voice_path: String)
 
 const EXTENSIONS := ["ogg", "mp3", "wav"]
 
+## Batas lama putar (detik) untuk rekaman yang terlalu panjang. Rekaman dipotong di angka ini lalu
+## dipudarkan, jadi file tidak perlu direkam ulang. Angka di bawah adalah jeda alami di dalam rekaman
+## (hasil analisis). Bila terdengar kepotong: naikkan angkanya. Bila masih kepanjangan: turunkan.
+## Jeda alami yang ditemukan -> vo_continue: 1.6 / 2.25 / 2.8 / 4.9 detik,
+## vo_correct: 1.15 / 2.05 / 3.9 detik, vo_star_reward: 0.95 / 1.95 / 2.55 / 3.1 detik.
+const VOICE_MAX_SECONDS := {
+	"vo_continue": 1.6,
+	"vo_correct": 2.05,
+	"vo_star_reward": 2.55,
+}
+const CAP_FADE := 0.2             # lama pemudaran sebelum suara dihentikan
+
 # --- Ducking: saat voice-over berbunyi, BGM dan SFX otomatis mengecil ---
 const DUCK_BGM_DB := -14.0        # BGM turun sekitar 80% volumenya
 const DUCK_SFX_DB := -8.0         # SFX turun sekitar 60% volumenya
@@ -84,17 +96,29 @@ var _sfx_next := 0
 var _cache := {}
 var _welcome_attempted := false
 var _voice_generation := 0
+var _voice_token := 0             # naik setiap ada suara baru dimulai atau dihentikan
+var _fade_tween: Tween
 var _last_sfx_key := ""
 var _last_sfx_time := -1.0
 var _duck_amount := 0.0           # 0 = volume normal, 1 = ducking penuh
 var _duck_hold := 0.0
 ## True di browser: suara diputar lewat pemutar audio bawaan browser (window.emAudio),
 ## karena mesin audio Godot untuk web tidak mengeluarkan suara di beberapa perangkat.
+## Data MP3 dikirim dari dalam .pck ke browser (lihat _web_register), jadi folder audio/
+## TIDAK perlu di-upload terpisah dan tidak ada lagi permintaan URL yang bisa 404.
 var _web_audio := false
+var _web: JavaScriptObject = null          # window.emAudio (dipanggil langsung, tanpa eval per panggilan)
+var _web_ready := {}                        # path res:// -> sudah dikirim ke browser
+var _web_voice_end_msec := 0                # kapan suara web selesai (dihitung di sisi Godot, tanpa polling JS)
+var _web_push_msec := 0                     # pembatas frekuensi kirim pengaturan ke browser
+var _web_bgm_loading := false
+var _played_once := {}                      # voice yang hanya diputar sekali per sesi
 
 
 func _ready() -> void:
-	_web_audio = OS.has_feature("web") and bool(JavaScriptBridge.eval("typeof window.emAudio !== 'undefined'", true))
+	if OS.has_feature("web") and bool(JavaScriptBridge.eval("typeof window.emAudio !== 'undefined'", true)):
+		_web = JavaScriptBridge.get_interface("emAudio")
+		_web_audio = _web != null
 	for bus_name in ["BGM", "SFX", "Voice"]:
 		_ensure_bus(bus_name)
 	music_player = AudioStreamPlayer.new()
@@ -115,7 +139,7 @@ func _ready() -> void:
 ## True bila voice-over sedang berbunyi dan memang terdengar (bus Voice tidak di-mute).
 func _voice_audible() -> bool:
 	if _web_audio:
-		return _web_voice_busy() and bool(SaveManager.settings["voice_on"]) and bool(SaveManager.settings["master_on"])
+		return is_voice_playing() and bool(SaveManager.settings["voice_on"]) and bool(SaveManager.settings["master_on"])
 	if voice_player == null or not voice_player.playing:
 		return false
 	var index := AudioServer.get_bus_index("Voice")
@@ -132,7 +156,19 @@ func _process(delta: float) -> void:
 		return
 	var fade := DUCK_FADE_IN if target > _duck_amount else DUCK_FADE_OUT
 	_duck_amount = move_toward(_duck_amount, target, delta / fade)
-	apply_settings()
+	_apply_duck()
+
+
+## Hanya BGM dan SFX yang berubah saat ducking, jadi cukup dua bus itu (bukan semua pengaturan).
+func _apply_duck() -> void:
+	var s: Dictionary = SaveManager.settings
+	_set_bus("BGM", bool(s["music_on"]), float(s["music_volume"]), DUCK_BGM_DB * _duck_amount)
+	_set_bus("SFX", bool(s["sound_on"]), float(s["sound_volume"]), DUCK_SFX_DB * _duck_amount)
+	# Browser: kirim paling sering ~20x per detik, dan selalu kirim nilai akhir saat ducking selesai.
+	var now := Time.get_ticks_msec()
+	if now - _web_push_msec >= 50 or _duck_amount <= 0.0 or _duck_amount >= 1.0:
+		_web_push_msec = now
+		_web_push_settings()
 
 
 func _ensure_bus(bus_name: String) -> void:
@@ -249,7 +285,7 @@ func play_bgm(key: String = "bgm") -> void:
 	if stream == null:
 		return
 	if _web_audio:
-		_web_run("emAudio.bgm(%s)" % JSON.stringify(_web_url(MUSIC[key])))
+		_web_play_bgm(MUSIC[key], stream)
 		return
 	# Router scene boleh meminta BGM berulang kali; jangan restart atau menumpuk.
 	if music_player.stream == stream and music_player.playing:
@@ -275,7 +311,8 @@ func play_sfx(key: String) -> void:
 	_last_sfx_key = key
 	_last_sfx_time = now
 	if _web_audio:
-		_web_run("emAudio.sfx(%s)" % JSON.stringify(_web_url(SFX[key])))
+		_web_register(SFX[key], stream)
+		_web.sfx(_web_key(SFX[key]))
 		return
 	var player := sfx_players[_sfx_next]
 	_sfx_next = (_sfx_next + 1) % sfx_players.size()
@@ -291,19 +328,70 @@ func _voice_path(voice_path: String) -> String:
 
 ## Memutar satu voice-over dari key katalog atau path res://.
 func play_voice(voice_path: String) -> void:
-	_trace_voice(voice_path)
 	voice_started.emit(voice_path)
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return
 	_voice_generation += 1
+	_voice_token += 1
 	if _web_audio:
-		_web_run("emAudio.voice(%s)" % JSON.stringify(_web_url(_voice_path(voice_path))))
+		_web_start_voice(voice_path, stream)
+		_arm_cap(voice_path)
 		return
 	voice_player.stop()
+	_reset_voice_volume()
 	_make_one_shot(stream)
 	voice_player.stream = stream
 	voice_player.play()
+	_arm_cap(voice_path)
+
+
+## Seperti play_voice, tetapi hanya sekali per sesi permainan (untuk sapaan seperti
+## "Ayo, kita mulai bermain!" yang tidak perlu diulang setiap halaman dibuka).
+func play_voice_once(voice_path: String) -> void:
+	if _played_once.has(voice_path):
+		return
+	_played_once[voice_path] = true
+	play_voice(voice_path)
+
+
+## Batas durasi untuk rekaman ini (0 = tanpa batas).
+func _voice_cap(voice_path: String) -> float:
+	return float(VOICE_MAX_SECONDS.get(voice_path.get_file().get_basename(), 0.0))
+
+
+## Menjadwalkan pemotongan halus bila rekaman punya batas durasi.
+func _arm_cap(voice_path: String) -> void:
+	var cap := _voice_cap(voice_path)
+	if cap <= 0.0:
+		return
+	var token := _voice_token
+	await get_tree().create_timer(maxf(cap - CAP_FADE, 0.05)).timeout
+	if token != _voice_token:
+		return   # sudah diganti suara lain atau dihentikan
+	await _fade_out_voice(token)
+
+
+func _fade_out_voice(token: int) -> void:
+	if _web_audio:
+		_web.fadeStop(int(CAP_FADE * 1000.0))
+		_web_voice_end_msec = 0
+		return
+	if voice_player == null or not voice_player.playing:
+		return
+	_fade_tween = create_tween()
+	_fade_tween.tween_property(voice_player, "volume_db", -40.0, CAP_FADE)
+	await _fade_tween.finished
+	if token == _voice_token:
+		voice_player.stop()
+		_reset_voice_volume()
+
+
+func _reset_voice_volume() -> void:
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+	if voice_player != null:
+		voice_player.volume_db = 0.0
 
 
 ## Voice-over hanya diputar sekali; pastikan stream tidak diset berulang (loop).
@@ -316,19 +404,12 @@ func _make_one_shot(stream: AudioStream) -> void:
 		(stream as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
 
 
-## DEBUG sementara: mencatat setiap voice-over yang diputar beserta pemanggilnya (panel Output / konsol browser).
-func _trace_voice(voice_path: String) -> void:
-	var caller := ""
-	var stack := get_stack()
-	if stack.size() >= 3:
-		caller = "%s:%d %s" % [String(stack[2]["source"]).get_file(), int(stack[2]["line"]), String(stack[2]["function"])]
-	print("[VOICE] %.2fs %s <- %s" % [Time.get_ticks_msec() / 1000.0, voice_path.get_file(), caller])
-
-
 func stop_voice() -> void:
 	_voice_generation += 1
+	_voice_token += 1
 	if _web_audio:
-		_web_run("emAudio.stopVoice()")
+		_web.stopVoice()
+		_web_voice_end_msec = 0
 	if voice_player != null:
 		voice_player.stop()
 
@@ -344,12 +425,13 @@ func voice_length(voice_path: String) -> float:
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return 0.0
-	return stream.get_length()
+	var cap := _voice_cap(voice_path)
+	return minf(stream.get_length(), cap) if cap > 0.0 else stream.get_length()
 
 
 func is_voice_playing() -> bool:
 	if _web_audio:
-		return _web_voice_busy()
+		return Time.get_ticks_msec() < _web_voice_end_msec
 	return voice_player != null and voice_player.playing
 
 
@@ -382,23 +464,29 @@ func play_voice_and_wait(voice_path: String) -> void:
 
 
 func _play_voice_and_wait_internal(voice_path: String, request_generation: int) -> void:
-	_trace_voice(voice_path)
 	if request_generation != _voice_generation:
 		return
 	voice_started.emit(voice_path)
 	var stream := _find_stream(_voice_path(voice_path))
 	if stream == null:
 		return
+	_voice_token += 1
+	var token := _voice_token
 	if _web_audio:
-		_web_run("emAudio.voice(%s)" % JSON.stringify(_web_url(_voice_path(voice_path))))
-		while _web_voice_busy() and request_generation == _voice_generation:
+		_web_start_voice(voice_path, stream)
+		_arm_cap(voice_path)
+		while is_voice_playing() and request_generation == _voice_generation and token == _voice_token:
 			await get_tree().process_frame
 		return
 	voice_player.stop()
+	_reset_voice_volume()
 	_make_one_shot(stream)
 	voice_player.stream = stream
 	voice_player.play()
-	await voice_player.finished
+	_arm_cap(voice_path)
+	# Ditunggu lewat polling: stop() (mis. pemotongan) tidak memancarkan sinyal finished.
+	while voice_player.playing and token == _voice_token:
+		await get_tree().process_frame
 
 
 func play_welcome_once() -> void:
@@ -431,19 +519,52 @@ func play_voice_over(path: String) -> void:
 
 
 # ------------------------------------------------------------------ Pemutar audio browser (web)
-func _web_url(res_path: String) -> String:
-	var p := res_path.replace("res://", "")
-	if p.get_extension() == "":
-		p += ".mp3"
-	return p
+const WEB_CHUNK := 393216   # 384 KB per kiriman ke browser (base64 ~512 KB)
 
 
-func _web_run(code: String) -> Variant:
-	return JavaScriptBridge.eval(code, true)
+## Kunci rekaman di browser = path res:// (bukan URL file). Rekaman dikirim dari .pck.
+func _web_key(res_path: String) -> String:
+	return res_path
 
 
-func _web_voice_busy() -> bool:
-	return bool(_web_run("emAudio.busy()"))
+## Mengirim data MP3 dari .pck ke browser satu kali per file. Format lain (ogg/wav) tidak
+## punya data mentah yang bisa dikirim, jadi memakai URL lama sebagai cadangan.
+func _web_register(res_path: String, stream: AudioStream) -> void:
+	if _web_ready.has(res_path) or not (stream is AudioStreamMP3):
+		return
+	_web_ready[res_path] = true
+	var data: PackedByteArray = (stream as AudioStreamMP3).data
+	if data.size() <= WEB_CHUNK:
+		_web.reg(res_path, Marshalls.raw_to_base64(data), true)
+		return
+	# File besar (BGM) dikirim bertahap supaya layar tidak tersendat.
+	await _web_register_chunks(res_path, data)
+
+
+func _web_register_chunks(res_path: String, data: PackedByteArray) -> void:
+	var pos := 0
+	while pos < data.size():
+		var end := mini(pos + WEB_CHUNK, data.size())
+		_web.reg(res_path, Marshalls.raw_to_base64(data.slice(pos, end)), end >= data.size())
+		pos = end
+		await get_tree().process_frame
+
+
+func _web_start_voice(voice_path: String, stream: AudioStream) -> void:
+	var res_path := _voice_path(voice_path)
+	_web_register(res_path, stream)
+	_web.voice(_web_key(res_path))
+	var seconds := voice_length(voice_path)
+	_web_voice_end_msec = Time.get_ticks_msec() + int(seconds * 1000.0) + 120
+
+
+func _web_play_bgm(res_path: String, stream: AudioStream) -> void:
+	if _web_bgm_loading:
+		return
+	_web_bgm_loading = true
+	await _web_register(res_path, stream)   # BGM besar: tunggu sampai seluruh data tiba di browser
+	_web_bgm_loading = false
+	_web.bgm(_web_key(res_path))
 
 
 func _web_push_settings() -> void:
@@ -461,4 +582,4 @@ func _web_push_settings() -> void:
 		"duckBgm": db_to_linear(DUCK_BGM_DB * _duck_amount),
 		"duckSfx": db_to_linear(DUCK_SFX_DB * _duck_amount),
 	}
-	_web_run("emAudio.config(%s)" % JSON.stringify(config))
+	_web.configJson(JSON.stringify(config))

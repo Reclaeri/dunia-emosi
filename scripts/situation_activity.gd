@@ -14,16 +14,9 @@ func _instruction_voice() -> String:
 
 
 func _intro_voice_sequence() -> Array[String]:
-	var situation_keys: Array[String] = [
-		"vo_situation_happy",
-		"vo_situation_sad",
-		"vo_situation_angry",
-		"vo_situation_scared",
-		"vo_situation_surprised",
-	]
 	var voices: Array[String] = []
 	voices.append(_instruction_voice())
-	voices.append(situation_keys[level])
+	voices.append(SITUATION_KEYS[correct_emotion])
 	voices.append("vo_choose_answer")
 	return voices
 
@@ -33,23 +26,22 @@ func _question_voice() -> String:
 
 
 func _wrong_voice() -> String:
-	# Narasi situasi tidak diulang otomatis saat anak menjawab salah.
-	return ""
+	return "vo_try_again"
 
 
 func _on_answer(emotion: int, button: Button) -> void:
-	# Anak mulai menjawab setelah narasi situasi selesai.
+	# Narasi situasi panjang: anak boleh langsung menjawab tanpa menunggu suara selesai.
 	if AudioManager.is_voice_playing():
-		return
+		AudioManager.stop_voice()
 	super._on_answer(emotion, button)
 
 
 func _build_content() -> void:
-	# Level 1..5 = Senang, Sedih, Marah, Takut, Terkejut (indeks EMOTIONS yang sama).
-	correct_emotion = level
+	# Urutan emosi diacak per sesi (GameManager); indeks SITUATION_KEYS = indeks EMOTIONS.
+	correct_emotion = GameManager.emotion_for_level(activity, level)
 	var e: Dictionary = UI.EMOTIONS[correct_emotion]
 	# teks pertanyaan = teks rekaman narasi situasi (voice_text.gd)
-	_question_pill(VT.of(SITUATION_KEYS[level]))
+	_question_pill(VT.of(SITUATION_KEYS[correct_emotion]))
 	var frame := UI.panel(Vector2(36, 182), Vector2(728, 412), Color.WHITE, 34, UI.C_YELLOW, 6)
 	stage.add_child(frame)
 	UI.fly_in(frame, Vector2(-500, 0), 0.2, 0.7)
@@ -77,12 +69,11 @@ func _build_content() -> void:
 	var speaker := UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 68.0)
 	speaker.position = Vector2(680, 500)
 	speaker.pressed.connect(func() -> void:
-		AudioManager.replay_voice(SITUATION_KEYS[level]))
+		AudioManager.replay_voice(SITUATION_KEYS[correct_emotion]))
 	stage.add_child(speaker)
 	UI.pop_in(speaker, 0.8)
 	UI.float_loop_delayed(speaker, 5.0, 1.4, 1.5)
-	for i in range(5):
-		_answer_button(i, Vector2(440, 70), Vector2(800, 186 + i * 81), 36)
+	_build_answer_column(800.0, 440.0)
 
 
 func _scene_rect(texture: Texture2D) -> TextureRect:

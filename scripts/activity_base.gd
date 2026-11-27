@@ -4,6 +4,12 @@ extends Control
 
 const UI = preload("res://scripts/ui_kit.gd")
 const VT = preload("res://scripts/voice_text.gd")
+const FaceIcon = preload("res://scripts/face_icon.gd")
+
+## Jumlah pilihan jawaban per level: mulai dari 2 lalu naik sampai 5.
+const CHOICE_COUNTS := [2, 3, 4, 5, 5]
+const ANSWER_TOP := 185.0
+const ANSWER_BOTTOM := 592.0
 
 const ACTIVITY_TITLES := ["Tebak Emosi", "Cocokkan Emosi", "Kenali Situasi"]
 const GOOD_COLOR := Color("#4C9A2A")
@@ -58,6 +64,15 @@ func _on_voice_started(key: String) -> void:
 	feedback_label.add_theme_color_override("font_color", _caption_color(key))
 	if caption_icon != null:
 		UI.pulse_once(caption_icon, 1.25)
+
+
+## Memutar ulang pertanyaan dari awal. Dipakai tombol speaker di kotak pertanyaan dan lencana di bar bawah.
+func _replay_question() -> void:
+	if solved:
+		return
+	var voices := _intro_voice_sequence()
+	if not voices.is_empty():
+		AudioManager.play_voice_sequence(voices, 0.2)
 
 
 func _caption_color(key: String) -> Color:
@@ -121,6 +136,11 @@ func _question_pill(text: String) -> void:
 	var font_size := 30 if text.length() <= 48 else 26
 	var p := UI.pill(text, Vector2(50, 104), Vector2(1180, 64), UI.C_CREAM, font_size)
 	stage.add_child(p)
+	# speaker: ulangi pertanyaan (instruksi + pertanyaan)
+	var speaker := UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 52.0)
+	speaker.position = Vector2(10, 6)
+	speaker.pressed.connect(_replay_question)
+	p.add_child(speaker)
 	UI.fly_in(p, Vector2(0, -60), 0.25, 0.55)
 
 
@@ -135,6 +155,13 @@ func _build_feedback_bar() -> void:
 	badge.add_child(badge_icon)
 	bar.add_child(badge)
 	caption_icon = badge
+	# lencana juga bisa ditekan untuk mengulang pertanyaan
+	badge.mouse_filter = Control.MOUSE_FILTER_STOP
+	badge.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	badge_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_replay_question())
 	UI.breathe(badge, 0.06, 1.4, 0.8)
 	feedback_label = UI.label(VT.of("vo_choose_answer"), 36, UI.C_TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	feedback_label.position = Vector2(98, 8)
@@ -153,8 +180,39 @@ func _build_feedback_bar() -> void:
 	bar.add_child(next_button)
 
 
-## Membuat tombol jawaban emosi. Warna tetap terlihat walau tombol dikunci.
-## icon_tex (opsional) menampilkan ikon di samping nama emosi.
+## Pilihan jawaban untuk level ini: jawaban benar + pengecoh acak, jumlahnya naik per level (2..5),
+## urutannya diacak, dan posisi jawaban benar tidak sama dengan level sebelumnya.
+func _choice_set() -> Array[int]:
+	var n: int = CHOICE_COUNTS[clampi(level, 0, CHOICE_COUNTS.size() - 1)]
+	var pool: Array[int] = []
+	for i in range(UI.EMOTIONS.size()):
+		if i != correct_emotion:
+			pool.append(i)
+	pool.shuffle()
+	var out: Array[int] = [correct_emotion]
+	for k in range(n - 1):
+		out.append(pool[k])
+	for _try in range(12):
+		out.shuffle()
+		if out.find(correct_emotion) != GameManager.last_correct_slot or out.size() < 2:
+			break
+	GameManager.last_correct_slot = out.find(correct_emotion)
+	return out
+
+
+## Menyusun tombol jawaban dari _choice_set() secara vertikal, memenuhi area jawaban.
+func _build_answer_column(x: float, width: float, font_size: int = 36) -> void:
+	var choices := _choice_set()
+	var n := choices.size()
+	var step := minf(112.0, (ANSWER_BOTTOM - ANSWER_TOP) / float(n))
+	var height := step - 11.0
+	var block := step * float(n) - 11.0
+	var y0 := ANSWER_TOP + ((ANSWER_BOTTOM - ANSWER_TOP) - block) * 0.5
+	for k in range(n):
+		_answer_button(choices[k], Vector2(width, height), Vector2(x, y0 + step * float(k)), font_size)
+
+
+## Membuat tombol jawaban emosi: wajah kecil + nama. Warna tetap terlihat walau tombol dikunci.
 func _answer_button(emotion: int, size: Vector2, pos: Vector2, font_size: int = 36, icon_tex: Texture2D = null) -> Button:
 	var e: Dictionary = UI.EMOTIONS[emotion]
 	var b := UI.button(String(e["name"]), e["color"], size, icon_tex, font_size, UI.C_TEXT, false, true)
@@ -162,9 +220,14 @@ func _answer_button(emotion: int, size: Vector2, pos: Vector2, font_size: int = 
 	var idx := emotion
 	b.pressed.connect(func() -> void:
 		_on_answer(idx, b))
+	var d := minf(size.y - 14.0, 64.0)
+	# ikon wajah di kiri supaya anak yang belum bisa membaca tetap mengenali pilihannya
+	var face: Control = FaceIcon.make(emotion, d)
+	face.position = Vector2(14.0, (size.y - d) * 0.5)
+	b.add_child(face)
 	# speaker: dengar nama emosi ini tanpa memilihnya sebagai jawaban
-	var d := minf(size.y - 16.0, 52.0)
-	UI.emotion_speaker(b, emotion, Vector2(size.x - d - 14.0, (size.y - d) * 0.5), d)
+	var sp := minf(size.y - 16.0, 52.0)
+	UI.emotion_speaker(b, emotion, Vector2(size.x - sp - 14.0, (size.y - sp) * 0.5), sp)
 	stage.add_child(b)
 	UI.fly_in(b, Vector2(260, 0), 0.3 + 0.08 * float(answer_buttons.size()), 0.5)
 	answer_buttons.append(b)
@@ -212,10 +275,9 @@ func _complete_level(burst_center: Vector2, play_correct_sfx: bool = true) -> vo
 	UI.refresh_level_stars(star_icons, activity, level)
 	if play_correct_sfx:
 		AudioManager.play_sfx("correct")
-	var praise_voices: Array[String] = ["vo_correct"]
-	if earned_star:
-		praise_voices.append("vo_star_reward")
-	AudioManager.play_voice_sequence(praise_voices, 0.2)
+	# Satu pujian singkat saja. Bintang ditampilkan lewat animasi (vo_star_reward tidak diputar
+	# supaya pujian per level tidak sampai belasan detik).
+	AudioManager.play_voice("vo_correct")
 	feedback_label.text = _success_text()
 	feedback_label.add_theme_color_override("font_color", GOOD_COLOR)
 	explain_label.text = _explain_text()
@@ -241,10 +303,9 @@ func _on_next() -> void:
 		return
 	next_busy = true
 	next_button.disabled = true
-	await AudioManager.play_voice_and_wait("vo_continue")
+	# Langsung pindah: anak tidak perlu menunggu suara "Ayo, kita lanjut!" sampai selesai.
+	AudioManager.stop_voice()
 	if level < SaveManager.LEVELS - 1:
 		GameManager.start_level(activity, level + 1)
-	elif SaveManager.all_completed():
-		GameManager.go("ending")
 	else:
-		GameManager.go("independent_learning")
+		GameManager.go("ending")   # ending khusus menu ini (GameManager.current_activity)

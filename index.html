@@ -224,7 +224,6 @@ body {
 })();
 </script>
 
-
 <!-- ===== Layar penuh + tampilan rapi di HP dan laptop ===== -->
 <style>
 html, body {
@@ -360,18 +359,34 @@ html, body {
 
   // Pemutar suara cadangan untuk web: dipanggil dari game (AudioManager) lewat JavaScriptBridge.
   var S = { master: true, bgmOn: true, bgmVol: 0.7, sfxOn: true, sfxVol: 1, voiceOn: true, voiceVol: 1, duckBgm: 1, duckSfx: 1 };
-  var bgmEl = null, bgmUrl = "", bgmWanted = false, voiceEl = null, voiceBusy = false, sfxCache = {};
+  var bgmEl = null, bgmUrl = "", bgmWanted = false, voiceEl = null, voiceBusy = false, voiceFading = false, sfxCache = {};
+  // Data MP3 dikirim dari dalam .pck Godot (bukan diunduh dari folder audio/), disimpan sebagai Blob URL.
+  var reg = {}, parts = {};
+  function resolve(key) { return reg[key] || key; }
   function lv(on, v, d) { return (S.master && on && v > 0.001) ? Math.max(0, Math.min(1, v * d)) : 0; }
   function applyVol() {
     if (bgmEl) bgmEl.volume = lv(S.bgmOn, S.bgmVol, S.duckBgm);
-    if (voiceEl) voiceEl.volume = lv(S.voiceOn, S.voiceVol, 1);
+    if (voiceEl && !voiceFading) voiceEl.volume = lv(S.voiceOn, S.voiceVol, 1);
   }
   function safePlay(el, onFail) {
     try { var p = el.play(); if (p && p.catch) p.catch(onFail || function () {}); } catch (e) { if (onFail) onFail(); }
   }
   window.emAudio = {
+    // Terima potongan base64 satu file; last=true menutup file dan membuatnya bisa diputar.
+    reg: function (key, b64, last) {
+      var bin = atob(b64), n = bin.length, arr = new Uint8Array(n);
+      for (var i = 0; i < n; i++) arr[i] = bin.charCodeAt(i);
+      (parts[key] = parts[key] || []).push(arr);
+      if (last) {
+        reg[key] = URL.createObjectURL(new Blob(parts[key], { type: "audio/mpeg" }));
+        delete parts[key];
+      }
+      return true;
+    },
     config: function (c) { for (var k in c) { S[k] = c[k]; } applyVol(); return true; },
-    sfx: function (url) {
+    configJson: function (j) { return this.config(JSON.parse(j)); },
+    sfx: function (key) {
+      var url = resolve(key);
       var v = lv(S.sfxOn, S.sfxVol, S.duckSfx);
       if (v <= 0) return false;
       var base = sfxCache[url];
@@ -381,7 +396,8 @@ html, body {
       safePlay(a);
       return true;
     },
-    bgm: function (url) {
+    bgm: function (key) {
+      var url = resolve(key);
       bgmWanted = true;
       if (bgmEl && bgmUrl === url && !bgmEl.paused) return true;
       if (bgmEl) { try { bgmEl.pause(); } catch (e) {} }
@@ -392,16 +408,33 @@ html, body {
       safePlay(bgmEl);
       return true;
     },
-    voice: function (url) {
+    voice: function (key) {
+      var url = resolve(key);
       if (voiceEl) { try { voiceEl.pause(); } catch (e) {} }
       var el = new Audio(url);
       voiceEl = el;
       voiceBusy = true;
+      voiceFading = false;
       el.volume = lv(S.voiceOn, S.voiceVol, 1);
       function done() { if (voiceEl === el) voiceBusy = false; }
       el.onended = done;
       el.onerror = done;
       safePlay(el, done);
+      return true;
+    },
+    // Memudarkan lalu menghentikan suara (dipakai untuk rekaman yang dibatasi durasinya).
+    fadeStop: function (ms) {
+      var el = voiceEl;
+      if (!el) return true;
+      var v0 = el.volume, t0 = performance.now();
+      voiceFading = true;
+      (function step() {
+        if (voiceEl !== el) return;
+        var k = Math.min(1, (performance.now() - t0) / Math.max(ms, 1));
+        el.volume = v0 * (1 - k);
+        if (k < 1) { requestAnimationFrame(step); }
+        else { try { el.pause(); } catch (e) {} voiceBusy = false; voiceFading = false; }
+      })();
       return true;
     },
     stopVoice: function () {
@@ -419,6 +452,7 @@ html, body {
   });
 })();
 </script>
+
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -437,7 +471,7 @@ html, body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":108371836,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":108382864,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 

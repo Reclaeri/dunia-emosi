@@ -12,7 +12,6 @@ const SCENES := {
 	"matching_activity": "res://scenes/matching_activity.tscn",
 	"situation_activity": "res://scenes/situation_activity.tscn",
 	"mimic_activity": "res://scenes/mimic_activity.tscn",
-	"about": "res://scenes/emotion_about.tscn",
 	"settings": "res://scenes/settings.tscn",
 	"ending": "res://scenes/ending.tscn",
 	# Aktivitas 4 - Apa yang Harus Aku Lakukan?
@@ -26,6 +25,12 @@ var current_screen := "main_menu"
 var selected_emotion := 0
 var current_activity := 0
 var current_level := 0
+
+## Urutan emosi yang jadi jawaban benar tiap level, diacak sekali per sesi (per aktivitas),
+## supaya jawaban tidak bisa ditebak dari pola. Aktivitas 0 = Tebak Emosi, 2 = Kenali Situasi.
+var _emotion_orders := {}
+## Posisi tombol jawaban benar pada level sebelumnya, agar tidak berulang di tempat yang sama.
+var last_correct_slot := -1
 
 
 func go(scene_key: String) -> void:
@@ -47,3 +52,25 @@ func start_level(activity: int, level: int) -> void:
 	current_activity = activity
 	current_level = level
 	go(ACTIVITY_SCENES[activity])
+
+
+## Emosi yang menjadi jawaban benar pada level ini (0 Senang ... 4 Terkejut).
+func emotion_for_level(activity: int, level: int) -> int:
+	if not _emotion_orders.has(activity):
+		var order: Array[int] = [0, 1, 2, 3, 4]
+		order.shuffle()
+		_emotion_orders[activity] = order
+	var o: Array = _emotion_orders[activity]
+	return int(o[clampi(level, 0, o.size() - 1)])
+
+
+## Dipanggil saat satu menu diulang: hanya urutan emosi menu itu yang diacak ulang.
+func reshuffle_activity(activity: int) -> void:
+	_emotion_orders.erase(activity)
+	last_correct_slot = -1
+
+
+## Dipanggil saat progres di-reset atau permainan diulang dari awal.
+func reshuffle() -> void:
+	_emotion_orders.clear()
+	last_correct_slot = -1

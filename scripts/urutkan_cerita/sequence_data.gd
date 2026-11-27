@@ -19,6 +19,9 @@ const CORRECT_TEXT := "Hebat! Urutan ceritanya sudah benar!"
 const WRONG_TEXT := "Yuk, coba susun lagi. Mana yang terjadi lebih dulu?"
 
 const SLOT_NAMES := ["Pertama", "Lalu", "Terakhir"]
+
+## Level 1-2 hanya 2 gambar (masalah -> penyelesaian); level 3-5 memakai 3 gambar.
+const PIECES_PER_LEVEL := [2, 2, 3, 3, 3]
 const STEP_KINDS := ["problem", "action", "solution"]
 const SLOT_VOICES := ["first", "then", "last"]
 
@@ -49,3 +52,24 @@ static func general(name: String) -> String:
 
 static func slot_voice(slot: int) -> String:
 	return general(String(SLOT_VOICES[clampi(slot, 0, 2)]))
+
+
+## Langkah cerita yang dipakai pada level ini: 2 gambar = masalah dan penyelesaian; 3 gambar = semuanya.
+static func steps_for(level: int) -> Array[int]:
+	var n: int = PIECES_PER_LEVEL[clampi(level, 0, COUNT - 1)]
+	if n == 2:
+		return [0, 2]
+	return [0, 1, 2]
+
+
+## Nama dan suara slot: dengan 2 gambar hanya "Pertama" dan "Terakhir".
+static func slot_name(count: int, slot: int) -> String:
+	if count == 2:
+		return String(SLOT_NAMES[0 if slot == 0 else 2])
+	return String(SLOT_NAMES[clampi(slot, 0, 2)])
+
+
+static func slot_voice_for(count: int, slot: int) -> String:
+	if count == 2:
+		return general(String(SLOT_VOICES[0 if slot == 0 else 2]))
+	return slot_voice(slot)

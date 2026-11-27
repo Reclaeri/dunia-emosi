@@ -345,14 +345,39 @@ func _confirm_exit() -> void:
 		return
 	_quitting = true
 	SaveManager.save_progress()
+	_close_exit_dialog()
 	if OS.has_feature("web"):
-		# Minta browser menutup tab ini. Chrome hanya mau menutup tab yang dibuka lewat
-		# skrip atau aplikasi yang sudah di-install (PWA). Bila ditolak, tab dikembalikan
-		# ke halaman pertamanya (mis. halaman baru Chrome / Edge).
-		_close_exit_dialog()
-		JavaScriptBridge.eval("setTimeout(function () { try { window.open('', '_self'); } catch (e) {} window.close(); }, 300); setTimeout(function () { if (history.length > 1) { history.go(-(history.length - 1)); } }, 900);", true)
-		# Bila tab tidak bisa ditutup maupun dimundurkan, menu tetap bisa dipakai lagi.
-		await get_tree().create_timer(2.0).timeout
-		_quitting = false
+		# Browser tidak mengizinkan game menutup tab yang bukan dibuka oleh skrip, dan memundurkan
+		# history bisa membawa anak ke halaman acak. Jadi cukup pamit lalu tampilkan layar
+		# "Sampai jumpa" yang bisa ditutup kembali menjadi menu.
+		_show_goodbye()
+		await AudioManager.play_voice_and_wait("vo_goodbye")
 	else:
+		await AudioManager.play_voice_and_wait("vo_goodbye")
 		get_tree().quit()
+
+
+## Layar pamit untuk Web: pesan ramah + tombol untuk bermain lagi. Tidak menyentuh tab/history browser.
+func _show_goodbye() -> void:
+	var s := _make_overlay()
+	var card := UI.panel(Vector2(340, 190), Vector2(600, 340), UI.C_CREAM, 44, UI.C_PURPLE, 6)
+	s.add_child(card)
+	var face := UI.picture(UI.head_crop(0), Vector2(120, 120), true)
+	face.position = Vector2(240, -62)
+	card.add_child(face)
+	var title := UI.label("Sampai jumpa lagi ya!", 46, UI.C_TEXT)
+	title.position = Vector2(0, 66)
+	title.size = Vector2(600, 70)
+	card.add_child(title)
+	var sub := UI.label("Kemajuan belajarmu sudah tersimpan. Kamu boleh menutup halaman ini.", 26, UI.C_TEXT)
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.position = Vector2(40, 140)
+	sub.size = Vector2(520, 80)
+	card.add_child(sub)
+	var again := UI.button("Main Lagi", UI.C_GREEN, Vector2(300, 84), null, 38, Color.WHITE)
+	again.position = Vector2(150, 232)
+	again.pressed.connect(func() -> void:
+		_close_exit_dialog()
+		_quitting = false)
+	card.add_child(again)
+	UI.pop_in(card, 0.0)

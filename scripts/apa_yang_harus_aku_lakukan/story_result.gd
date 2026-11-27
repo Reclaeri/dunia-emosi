@@ -90,15 +90,11 @@ func _build_total() -> void:
 
 
 func _build_buttons() -> void:
-	# Bila semua aktivitas Belajar Mandiri sudah selesai, ada tombol ke halaman penutup permainan.
-	var show_ending: bool = SaveManager.all_completed()
 	var defs: Array = [
 		{"text": "Main Lagi", "color": UI.C_GREEN, "icon": UI.I_REFRESH, "call": _play_again},
 		{"text": "Daftar Cerita", "color": UI.C_BLUE, "icon": UI.I_BACK, "call": _go_selection},
 		{"text": "Belajar Mandiri", "color": UI.C_PURPLE, "icon": UI.I_HOME, "call": _go_learning},
 	]
-	if show_ending:
-		defs.append({"text": "Selesai Semua!", "color": UI.C_YELLOW, "icon": UI.I_NEXT, "call": _go_ending})
 	var n := defs.size()
 	var gap := 14.0
 	var avail := 1000.0
@@ -116,15 +112,12 @@ func _build_buttons() -> void:
 
 
 func _go_selection() -> void:
-	GameManager.go("story_selection")
+	GameManager.go("independent_learning")
 
 
 func _go_learning() -> void:
 	GameManager.go("independent_learning")
 
-
-func _go_ending() -> void:
-	GameManager.go("ending")
 
 
 ## Mengulang hanya aktivitas ini; progres aktivitas lain tidak berubah.

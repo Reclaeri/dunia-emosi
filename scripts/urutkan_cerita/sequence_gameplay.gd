@@ -9,8 +9,7 @@ const VT = preload("res://scripts/voice_text.gd")
 const Data = preload("res://scripts/urutkan_cerita/sequence_data.gd")
 
 const PIECE_SIZE := Vector2(360, 202)
-const X0 := 50.0
-const GAP := 30.0
+const GAP := 44.0
 const SLOT_Y := 176.0
 const TRAY_Y := 470.0
 const STATUS_Y := 390.0
@@ -31,10 +30,13 @@ var nav_busy := false
 var input_ready := false
 
 var star_icons: Array = []
-var order: Array[int] = []          # order[p] = langkah cerita (0..2) milik potongan p
+var count := 3                      # jumlah gambar pada level ini (2 untuk level 1-2, 3 setelahnya)
+var steps: Array[int] = []          # langkah cerita yang dipakai: [0, 2] atau [0, 1, 2]
+var order: Array[int] = []          # order[p] = slot yang benar (0..count-1) untuk potongan p
 var pieces: Array[Button] = []
-var slot_of: Array[int] = [-1, -1, -1]      # slot yang ditempati potongan p (-1 = di tray)
-var slot_piece: Array[int] = [-1, -1, -1]   # potongan yang ada di slot s (-1 = kosong)
+var slot_of: Array[int] = []        # slot yang ditempati potongan p (-1 = di tray)
+var slot_piece: Array[int] = []     # potongan yang ada di slot s (-1 = kosong)
+var number_badges: Array[Control] = []
 var status_label: Label
 var confirm_button: Button
 var next_button: Button
@@ -42,6 +44,11 @@ var next_button: Button
 
 func _ready() -> void:
 	level = clampi(GameManager.current_level, 0, Data.COUNT - 1)
+	steps = Data.steps_for(level)
+	count = steps.size()
+	for _i in range(count):
+		slot_of.append(-1)
+		slot_piece.append(-1)
 	UI.background(self, UI.BG_LEARN)
 	stage = UI.stage(self)
 	UI.ambient_indoor(stage)
@@ -102,12 +109,18 @@ func _speak(path: String, fallback: float, my_flow: int) -> void:
 		await _wait(fallback)
 
 
+## Baris gambar selalu di tengah layar, berapa pun jumlahnya.
+func _row_x0() -> float:
+	var total := float(count) * PIECE_SIZE.x + float(count - 1) * GAP
+	return (1280.0 - total) * 0.5
+
+
 func _slot_pos(s: int) -> Vector2:
-	return Vector2(X0 + s * (PIECE_SIZE.x + GAP), SLOT_Y)
+	return Vector2(_row_x0() + s * (PIECE_SIZE.x + GAP), SLOT_Y)
 
 
 func _tray_pos(p: int) -> Vector2:
-	return Vector2(X0 + p * (PIECE_SIZE.x + GAP), TRAY_Y)
+	return Vector2(_row_x0() + p * (PIECE_SIZE.x + GAP), TRAY_Y)
 
 
 func _go_back() -> void:
@@ -146,46 +159,52 @@ func _build_instruction() -> void:
 
 
 func _build_slots() -> void:
-	for s in range(3):
-		var color: Color = SLOT_COLORS[s]
+	for s in range(count):
+		var color: Color = SLOT_COLORS[s if count == 3 else (0 if s == 0 else 2)]
 		var slot := UI.panel(_slot_pos(s), PIECE_SIZE, Color(1, 1, 1, 0.55), 30, color, 4, false)
 		stage.add_child(slot)
-		var word := UI.label(String(Data.SLOT_NAMES[s]), 38, Color(0.36, 0.22, 0.14, 0.4))
+		var word := UI.label(Data.slot_name(count, s), 38, Color(0.36, 0.22, 0.14, 0.4))
 		word.position = Vector2(0, 70)
 		word.size = Vector2(PIECE_SIZE.x, 60)
 		slot.add_child(word)
 		slot.add_child(UI.pill(str(s + 1), Vector2(14, 14), Vector2(52, 52), color, 32))
 		UI.pop_in(slot, 0.1 * float(s))
-		# panah kecil ke slot berikutnya
-		if s < 2:
-			var arrow := UI.picture(UI.icon(UI.I_NEXT), Vector2(34, 34), false)
-			arrow.position = Vector2(X0 + s * (PIECE_SIZE.x + GAP) + PIECE_SIZE.x - 2.0, SLOT_Y + PIECE_SIZE.y * 0.5 - 17.0)
+		# panah bergambar besar ke slot berikutnya
+		if s < count - 1:
+			var arrow := UI.picture(UI.icon(UI.I_NEXT), Vector2(60, 60), false)
+			arrow.position = Vector2(_slot_pos(s).x + PIECE_SIZE.x + (GAP - 60.0) * 0.5, SLOT_Y + PIECE_SIZE.y * 0.5 - 30.0)
 			stage.add_child(arrow)
 			var at := arrow.create_tween().set_loops()
-			at.tween_property(arrow, "position:x", arrow.position.x + 5.0, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			at.tween_property(arrow, "position:x", arrow.position.x + 6.0, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			at.tween_property(arrow, "position:x", arrow.position.x, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 func _shuffled_order() -> Array[int]:
-	var o: Array[int] = [0, 1, 2]
+	var o: Array[int] = []
+	for i in range(count):
+		o.append(i)
 	for _i in range(20):
 		o.shuffle()
-		if o[0] != 0 or o[1] != 1 or o[2] != 2:
+		var sorted_already := true
+		for k in range(count):
+			if o[k] != k:
+				sorted_already = false
+		if not sorted_already:
 			break
 	return o
 
 
 func _build_pieces() -> void:
 	order = _shuffled_order()
-	for p in range(3):
-		var step: int = order[p]
+	for p in range(count):
+		var step: int = steps[order[p]]
 		var b := Button.new()
 		b.name = "Piece%d" % p
 		b.position = _tray_pos(p)
 		b.size = PIECE_SIZE
 		b.custom_minimum_size = PIECE_SIZE
 		b.pivot_offset = PIECE_SIZE * 0.5
-		b.rotation_degrees = float(TILTS[p])
+		b.rotation_degrees = float(TILTS[p % TILTS.size()])
 		b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.add_theme_stylebox_override("normal", UI.box(UI.C_CREAM, 30, UI.C_YELLOW, 5))
@@ -214,6 +233,11 @@ func _build_pieces() -> void:
 			sp.pressed.connect(func() -> void:
 				AudioManager.play_voice(voice_path))
 			b.add_child(sp)
+		# angka urutan muncul di gambar setelah ditaruh di slot
+		var badge := UI.pill("", Vector2(12, 12), Vector2(64, 64), UI.C_GREEN, 40, Color.WHITE)
+		badge.visible = false
+		b.add_child(badge)
+		number_badges.append(badge)
 		pieces.append(b)
 		UI.pop_in(b, 0.1 * p)
 
@@ -258,14 +282,23 @@ func _start_intro() -> void:
 
 
 func _is_full() -> bool:
-	return slot_piece[0] >= 0 and slot_piece[1] >= 0 and slot_piece[2] >= 0
+	return not slot_piece.has(-1)
 
 
 func _move_piece(p: int) -> void:
 	var target := _tray_pos(p) if slot_of[p] < 0 else _slot_pos(slot_of[p])
 	var tw := pieces[p].create_tween().set_parallel(true)
 	tw.tween_property(pieces[p], "position", target, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(pieces[p], "rotation_degrees", float(TILTS[p]) if slot_of[p] < 0 else 0.0, 0.28)
+	tw.tween_property(pieces[p], "rotation_degrees", float(TILTS[p % TILTS.size()]) if slot_of[p] < 0 else 0.0, 0.28)
+	_refresh_badge(p)
+
+
+func _refresh_badge(p: int) -> void:
+	var badge := number_badges[p]
+	badge.visible = slot_of[p] >= 0
+	if badge.visible:
+		var lb := badge.get_meta("label") as Label
+		lb.text = str(slot_of[p] + 1)
 
 
 func _return_piece(p: int) -> void:
@@ -304,14 +337,14 @@ func _on_piece_pressed(p: int) -> void:
 		_move_piece(p)
 		_update_status()
 		# teks status ikut berubah ("Pertama", "Lalu", "Terakhir") lewat voice_started
-		AudioManager.play_voice(Data.slot_voice(s))
+		AudioManager.play_voice(Data.slot_voice_for(count, s))
 
 
 func _on_confirm() -> void:
 	if busy or solved or not input_ready or not _is_full():
 		return
 	var all_ok := true
-	for s in range(3):
+	for s in range(count):
 		if order[slot_piece[s]] != s:
 			all_ok = false
 	if all_ok:
@@ -331,12 +364,12 @@ func _on_wrong() -> void:
 	status_label.add_theme_color_override("font_color", COLOR_WRONG)
 	feedback_token += 1
 	var token := feedback_token
-	for s in range(3):
+	for s in range(count):
 		if order[slot_piece[s]] != s:
 			UI.shake(pieces[slot_piece[s]])
 	await _wait(1.2)
 	# Potongan yang sudah benar tetap di tempatnya; yang keliru kembali ke bawah.
-	for s in range(3):
+	for s in range(count):
 		var p := slot_piece[s]
 		if p >= 0 and order[p] != s:
 			_return_piece(p)
@@ -351,10 +384,11 @@ func _on_correct() -> void:
 	busy = true
 	solved = true
 	flow += 1
+	var my_flow := flow
 	feedback_token += 1
 	AudioManager.play_sfx("correct")
 	UI.star_burst(stage, Vector2(640, 280), 16)
-	var first_time: bool = SaveManager.complete_level(Data.ACTIVITY, level)
+	SaveManager.complete_level(Data.ACTIVITY, level)
 	UI.refresh_level_stars(star_icons, Data.ACTIVITY, level)
 	confirm_button.visible = false
 	status_label.visible = true
@@ -362,24 +396,35 @@ func _on_correct() -> void:
 	status_label.add_theme_color_override("font_color", COLOR_GOOD)
 	UI.confetti_once(stage, 36)
 	UI.praise_badge(stage, "Hebat!", Vector2(640, 300))
-	# gambar melompat kecil berurutan sesuai urutan cerita
-	for s in range(3):
-		var pc := pieces[slot_piece[s]]
-		var hop := create_tween()
-		hop.tween_interval(0.25 * float(s))
-		hop.tween_callback(func() -> void:
-			UI.pulse_once(pc, 1.07))
-	var praise: Array[String] = [Data.general("correct")]
-	if first_time:
-		praise.append("vo_star_reward")
-	AudioManager.play_voice_sequence(praise, 0.2)
+	AudioManager.play_voice(Data.general("correct"))   # satu pujian singkat; bintang lewat animasi
 	for b in pieces:
 		b.disabled = true
 	status_label.position.y = STATUS_Y - 6.0
 	status_label.size.y = 50.0
 	await _wait(0.8)
+	if my_flow != flow:
+		return
 	next_button.visible = true
 	UI.pop_in(next_button)
+	_replay_story(my_flow)
+
+
+## Setelah urutan benar, cerita diputar ulang: tiap gambar menyala bergantian dengan
+## kata Pertama / Lalu / Terakhir dan kalimat singkatnya, supaya anak paham urutan waktunya.
+## Tombol Lanjut sudah muncul, jadi anak boleh langsung pindah kapan saja.
+func _replay_story(my_flow: int) -> void:
+	await _wait(1.0)
+	for s in range(count):
+		if my_flow != flow:
+			return
+		var pc := pieces[slot_piece[s]]
+		UI.pulse_once(pc, 1.1)
+		AudioManager.play_voice(Data.slot_voice_for(count, s))
+		var caption := String(Data.CAPTIONS[level][steps[s]])
+		# teks diatur setelah play_voice supaya menimpa teks "Pertama/Lalu/Terakhir" dari voice_started
+		status_label.text = "%s: %s" % [Data.slot_name(count, s), caption]
+		status_label.add_theme_color_override("font_color", UI.C_TEXT)
+		await _wait(2.0)
 
 
 func _on_next() -> void:
@@ -388,10 +433,8 @@ func _on_next() -> void:
 	nav_busy = true
 	next_button.disabled = true
 	flow += 1
-	await AudioManager.play_voice_and_wait("vo_continue")
+	AudioManager.stop_voice()   # langsung pindah, tanpa menunggu suara "Ayo, kita lanjut!"
 	if level < Data.COUNT - 1:
 		GameManager.start_level(Data.ACTIVITY, level + 1)
-	elif SaveManager.all_completed():
-		GameManager.go("ending")
 	else:
-		GameManager.go("independent_learning")
+		GameManager.go("ending")   # ending khusus menu ini (GameManager.current_activity)

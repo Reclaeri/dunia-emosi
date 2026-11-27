@@ -11,7 +11,7 @@ var _opening := false
 func _ready() -> void:
 	UI.background(self, UI.BG_LEARN)
 	stage = UI.stage(self)
-	AudioManager.play_voice("vo_learning_menu")
+	AudioManager.play_voice_once("vo_learning_menu")   # sapaan hanya sekali per sesi
 	_build_ambient()
 	_build_header()
 	var sub := UI.label("Pilih emosi yang ingin kamu pelajari!", 32, UI.C_TEXT)
