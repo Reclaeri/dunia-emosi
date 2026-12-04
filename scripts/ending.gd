@@ -63,7 +63,7 @@ func _type_message() -> void:
 	msg.visible_ratio = 1.0
 	var seconds := AudioManager.voice_length("vo_star_reward")
 	if seconds <= 0.0:
-		seconds = 2.5
+		seconds = 3.0
 	type_tween = UI.type_text(msg, seconds)
 
 

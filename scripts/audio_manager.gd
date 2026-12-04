@@ -17,7 +17,7 @@ const EXTENSIONS := ["ogg", "mp3", "wav"]
 const VOICE_MAX_SECONDS := {
 	"vo_continue": 1.6,
 	"vo_correct": 2.05,
-	"vo_star_reward": 2.55,
+	"vo_star_reward": 3.35,   # kalimat selesai ~3.1 dtk; sisanya hening (file 4.06 dtk)
 }
 const CAP_FADE := 0.2             # lama pemudaran sebelum suara dihentikan
 
