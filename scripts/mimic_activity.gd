@@ -169,6 +169,9 @@ func _show_emotion(i: int) -> void:
 	content.add_child(title_label)
 	tip_label = UI.label(String(TIPS[i]), 32, UI.C_TEXT)
 	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Lebar HARUS diisi sebelum add_child: tanpa ini label autowrap dihitung selebar 0, tingginya
+	# membengkak (~700 px) dan teks turun menimpa tombol kamera.
+	tip_label.size = Vector2(270, 200)
 	content.add_child(tip_label)
 	# tombol speaker: dengar lagi nama dan pertanyaannya
 	speaker = UI.round_button(UI.icon(UI.I_SPEAKER), UI.C_BLUE, 88.0)
@@ -290,7 +293,7 @@ func _build_camera_ui() -> void:
 	stage.add_child(cam_layer)
 	if not WebCamera.available():
 		return   # editor / desktop: tidak ada tombol kamera
-	cam_button = UI.button("Kamera: Mati", UI.C_BLUE, Vector2(210, 72), null, 26, Color.WHITE)
+	cam_button = UI.button("Kamera: Mati", UI.C_BLUE, Vector2(260, 72), null, 26, Color.WHITE)
 	cam_button.position = Vector2(660, 486)
 	cam_button.pressed.connect(_toggle_camera)
 	cam_layer.add_child(cam_button)
@@ -324,37 +327,37 @@ func _apply_cam_layout() -> void:
 		frame.size = Vector2(330, 300)
 		face.position.x = 15.0
 		face.size = Vector2(300, 336)
-		title_label.position = Vector2(30, 492)
-		title_label.size = Vector2(350, 70)
 		title_label.add_theme_font_size_override("font_size", 52)
 		title_label.add_theme_constant_override("outline_size", 8)
+		title_label.position = Vector2(30, 492)
+		title_label.size = Vector2(350, 70)
 		tip_label.position = Vector2(390, 190)
-		tip_label.size = Vector2(270, 200)
+		tip_label.size = Vector2(270, 180)
 		tip_label.add_theme_font_size_override("font_size", 28)
-		speaker.position = Vector2(400, 396)
+		speaker.position = Vector2(414, 396)
 		if is_instance_valid(example_face):
-			example_face.position = Vector2(520, 392)
+			example_face.position = Vector2(526, 385)
+			example_face.custom_minimum_size = Vector2(110, 110)   # minimum dulu, baru size
 			example_face.size = Vector2(110, 110)
-			example_face.custom_minimum_size = Vector2(110, 110)
 		if cam_button != null:
-			cam_button.position = Vector2(390, 500)
+			cam_button.position = Vector2(395, 512)
 	else:
 		frame.position = Vector2(70, 185)
 		frame.size = Vector2(540, 405)
 		face.position.x = 60.0
 		face.size = Vector2(420, 470)
-		title_label.position = Vector2(650, 190)
-		title_label.size = Vector2(580, 120)
 		title_label.add_theme_font_size_override("font_size", 96)
 		title_label.add_theme_constant_override("outline_size", 14)
+		title_label.position = Vector2(650, 190)
+		title_label.size = Vector2(580, 120)
 		tip_label.position = Vector2(660, 330)
 		tip_label.size = Vector2(400, 120)
 		tip_label.add_theme_font_size_override("font_size", 32)
-		speaker.position = Vector2(896, 478)
+		speaker.position = Vector2(944, 478)
 		if is_instance_valid(example_face):
-			example_face.position = Vector2(1080, 300)
+			example_face.position = Vector2(1080, 330)
+			example_face.custom_minimum_size = Vector2(140, 140)   # minimum dulu, baru size
 			example_face.size = Vector2(140, 140)
-			example_face.custom_minimum_size = Vector2(140, 140)
 		if cam_button != null:
 			cam_button.position = Vector2(660, 486)
 
